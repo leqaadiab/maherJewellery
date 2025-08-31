@@ -1,0 +1,178 @@
+import 'package:flutter/material.dart';
+import 'package:easy_localization/easy_localization.dart' hide StringTranslateExtension;
+import 'package:martfury/src/theme/app_colors.dart';
+
+class ProductCard extends StatelessWidget {
+  final String imageUrl;
+  final String title;
+  final double price;
+  final double originalPrice;
+  final int? reviewsCount;
+  final double? rating;
+  final String? seller;
+  final VoidCallback? onTap;
+  final String priceFormatted;
+  final String originalPriceFormatted;
+
+  const ProductCard({
+    Key? key,
+    required this.imageUrl,
+    required this.title,
+    required this.price,
+    required this.originalPrice,
+    this.reviewsCount,
+    this.rating,
+    this.seller,
+    this.onTap,
+    required this.priceFormatted,
+    required this.originalPriceFormatted,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppColors.getCardBackgroundColor(context),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Fixed aspect ratio image container
+            AspectRatio(
+              aspectRatio: 1.0, // Square aspect ratio
+              child: ClipRRect(
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(8),
+                  topRight: Radius.circular(8),
+                ),
+                child: Image.network(
+                  imageUrl,
+                  width: double.infinity,
+                  height: double.infinity,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) {
+                    return Container(
+                      width: double.infinity,
+                      height: double.infinity,
+                      color: AppColors.getSurfaceColor(context),
+                      child: Icon(
+                        Icons.image_not_supported,
+                        color: AppColors.getHintTextColor(context),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+            // Content area with intrinsic sizing
+            Padding(
+              padding: const EdgeInsets.all(8.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Title with fixed height for 2 lines
+                  SizedBox(
+                    height: 14 * 1.2 * 2, // fontSize * lineHeight * maxLines
+                    child: Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.getPrimaryTextColor(context),
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  // Price section
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        priceFormatted,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.priceColor,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      // Always show the original price line space
+                      SizedBox(
+                        height: 14, // Height for original price text (12px + padding)
+                        child: price != originalPrice
+                            ? Text(
+                                originalPriceFormatted,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  decoration: TextDecoration.lineThrough,
+                                  color: AppColors.originalPriceColor,
+                                ),
+                              )
+                            : null, // Empty space when no sale price
+                      ),
+                    ],
+                  ),
+                  // Rating and seller info
+                  if (rating != null || (seller != null && seller!.isNotEmpty)) ...[
+                    const SizedBox(height: 4),
+                    if (rating != null) ...[
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.star,
+                            size: 14,
+                            color: Color(0xFFFBBF24),
+                          ),
+                          const SizedBox(width: 2),
+                          Text(
+                            rating?.toStringAsFixed(1) ?? '',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.getPrimaryTextColor(context),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Expanded(
+                            child: Text(
+                              '(${reviewsCount ?? 0})',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: AppColors.getSecondaryTextColor(context),
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    if (seller != null && seller!.isNotEmpty && rating == null) ...[
+                      Text(
+                        context.tr('product.by_seller', namedArgs: {'seller': seller!}),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.getSecondaryTextColor(context),
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

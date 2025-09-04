@@ -17,87 +17,40 @@ class ProductService extends BaseService {
   static const String _recentlyViewedKey = 'recently_viewed_products';
   static const int _maxRecentlyViewed = 20;
 
-  static Future<void> addToRecentlyViewed(Map<String, dynamic> product) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final String? storedProducts = prefs.getString(_recentlyViewedKey);
-
-      List<Map<String, dynamic>> recentlyViewed = [];
-      if (storedProducts != null) {
-        final List<dynamic> decoded = jsonDecode(storedProducts);
-        recentlyViewed = List<Map<String, dynamic>>.from(decoded);
-      }
-
-      final minimalProduct = {
-        'id': product['id'],
-        'slug': product['slug'],
-        'image': product['image'] ?? product['images']?[0],
-      };
-
-      recentlyViewed.removeWhere((item) => item['id'] == product['id']);
-      recentlyViewed.insert(0, minimalProduct);
-
-      if (recentlyViewed.length > _maxRecentlyViewed) {
-        recentlyViewed = recentlyViewed.sublist(0, _maxRecentlyViewed);
-      }
-
-      await prefs.setString(_recentlyViewedKey, jsonEncode(recentlyViewed));
-    } catch (e) {
-      debugPrint('Error adding to recently viewed: $e');
-    }
-  }
-
-  static Future<List<Map<String, dynamic>>> getRecentlyViewed() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final String? storedProducts = prefs.getString(_recentlyViewedKey);
-
-      if (storedProducts != null) {
-        final List<dynamic> decoded = jsonDecode(storedProducts);
-        return List<Map<String, dynamic>>.from(decoded);
-      }
-
-      return [];
-    } catch (e) {
-      debugPrint('Error getting recently viewed: $e');
-      return [];
-    }
-  }
-
+  // -------------------- Utils --------------------
   String _toAbsolute(String? pathOrUrl) {
     if (pathOrUrl == null || pathOrUrl.isEmpty) return '';
     final lower = pathOrUrl.toLowerCase();
-
     if (lower.startsWith('http://') || lower.startsWith('https://')) {
       return pathOrUrl;
     }
-
     final cleaned =
         pathOrUrl.startsWith('/') ? pathOrUrl.substring(1) : pathOrUrl;
-
+    // AppConfig.filesBaseUrl لازم يكون زي: https://maherjewellery.com.sa:4000/uploads
     return '${AppConfig.filesBaseUrl}/$cleaned';
+  }
+
+  List<String> _normalizeImages(dynamic imagesField, {String? fallbackImage}) {
+    final List<String> out = [];
+    try {
+      if (imagesField is String && imagesField.isNotEmpty) {
+        final decoded = jsonDecode(imagesField);
+        if (decoded is List) {
+          out.addAll(decoded.map((e) => _toAbsolute(e.toString())));
+        }
+      } else if (imagesField is List) {
+        out.addAll(imagesField.map((e) => _toAbsolute(e.toString())));
+      }
+    } catch (_) {}
+    if (out.isEmpty && (fallbackImage?.isNotEmpty ?? false)) {
+      out.add(_toAbsolute(fallbackImage));
+    }
+    return out;
   }
 
   Map<String, dynamic> _mapMaherItemToProductJson(Map<String, dynamic> item) {
     final String mainImage = _toAbsolute(item['image']?.toString());
-
-    List<String> images = [];
-    try {
-      if (item['images'] is String && (item['images'] as String).isNotEmpty) {
-        final decoded = jsonDecode(item['images']);
-        if (decoded is List) {
-          images = decoded.map((e) => _toAbsolute(e.toString())).toList();
-        }
-      } else if (item['images'] is List) {
-        images = List<String>.from(
-          (item['images'] as List).map((e) => _toAbsolute(e.toString())),
-        );
-      }
-    } catch (_) {}
-
-    if (images.isEmpty && mainImage.isNotEmpty) {
-      images = [mainImage];
-    }
+    final images = _normalizeImages(item['images'], fallbackImage: mainImage);
 
     final double price =
         (item['price'] is num)
@@ -114,10 +67,12 @@ class ProductService extends BaseService {
     final String slug =
         (item['slug']?.toString() ?? item['id']?.toString() ?? '');
 
-    // 6) JSON النهائي المتوافق مع Product.fromJson
     return {
       'id': item['id'],
-      'slug': slug,
+      'slug':
+          slug.isNotEmpty
+              ? slug
+              : (item['barcode']?.toString() ?? item['id']?.toString() ?? ''),
       'name': item['name'] ?? item['nameEn'] ?? '',
       'sku': item['barcode']?.toString() ?? '',
       'description': item['description'] ?? item['descriptionEn'] ?? '',
@@ -148,6 +103,47 @@ class ProductService extends BaseService {
     };
   }
 
+  // -------------------- Recently viewed --------------------
+  static Future<void> addToRecentlyViewed(Map<String, dynamic> product) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final String? stored = prefs.getString(_recentlyViewedKey);
+      List<Map<String, dynamic>> list = [];
+      if (stored != null) {
+        list = List<Map<String, dynamic>>.from(jsonDecode(stored));
+      }
+      final minimal = {
+        'id': product['id'],
+        'slug': product['slug'],
+        'image':
+            product['image'] ?? (product['image_with_sizes']?['origin']?[0]),
+      };
+      list.removeWhere((e) => e['id'] == product['id']);
+      list.insert(0, minimal);
+      if (list.length > _maxRecentlyViewed) {
+        list = list.sublist(0, _maxRecentlyViewed);
+      }
+      await prefs.setString(_recentlyViewedKey, jsonEncode(list));
+    } catch (e) {
+      debugPrint('Error adding to recently viewed: $e');
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> getRecentlyViewed() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final String? stored = prefs.getString(_recentlyViewedKey);
+      if (stored != null) {
+        return List<Map<String, dynamic>>.from(jsonDecode(stored));
+      }
+      return [];
+    } catch (e) {
+      debugPrint('Error getting recently viewed: $e');
+      return [];
+    }
+  }
+
+  // -------------------- Listing/Search --------------------
   Future<Map<String, dynamic>> searchDashboardProducts({
     Map<String, dynamic>? filter,
     String? order,
@@ -155,11 +151,8 @@ class ProductService extends BaseService {
     int limit = 10,
   }) async {
     final endpoint = '${ApiPaths.productsSearch}?limit=$limit&page=$page';
-
     final Map<String, dynamic> body = {};
-    if (filter != null && filter.isNotEmpty) {
-      body.addAll(filter);
-    }
+    if (filter != null && filter.isNotEmpty) body.addAll(filter);
     if (order != null && order.isNotEmpty) {
       body['sort'] = order;
       body['sort-by'] = order;
@@ -173,7 +166,7 @@ class ProductService extends BaseService {
 
     final List<Product> products =
         items
-            .map((item) => Product.fromJson(_mapMaherItemToProductJson(item)))
+            .map((e) => Product.fromJson(_mapMaherItemToProductJson(e)))
             .toList();
 
     final int total = (meta['totalItems'] ?? products.length) as int;
@@ -202,13 +195,14 @@ class ProductService extends BaseService {
     return searchDashboardProducts(filter: filter, order: order, page: page);
   }
 
+  // -------------------- Product Detail --------------------
   Future<Map<String, dynamic>> getProductDetail(String slugOrId) async {
     final int? id = int.tryParse(slugOrId);
     if (id == null) {
       throw Exception('Invalid product id: $slugOrId');
     }
 
-    final raw = await get(ApiPaths.productById(id)); // ex: /api/products/456
+    final raw = await get(ApiPaths.productById(id)); // /api/products/:id
 
     final Map<String, dynamic> item;
     if (raw is Map && raw['data'] is Map<String, dynamic>) {
@@ -219,42 +213,72 @@ class ProductService extends BaseService {
       throw Exception('Unexpected product detail response');
     }
 
+    // طبّع البيانات واستخدم روابط صور مطلقة
     final mapped = _mapMaherItemToProductJson(item);
 
-    return {'data': mapped, 'attribute_sets': [], 'selected_attributes': []};
+    // لو الـ API بترجع "categores" بدل "categories" سيبها في الـ detail علشان الشاشة تستخدمها
+    final categories =
+        (item['categories'] ?? item['categores']) as List? ?? const [];
+
+    return {
+      'data': {
+        ...mapped,
+        'short_description': item['descriptionEn'] ?? item['description'] ?? '',
+        'categories': categories,
+      },
+      'attribute_sets': [],
+      'selected_attributes': [],
+    };
   }
 
-  Future<List<Map<String, dynamic>>> getRelatedProducts(String slugOrId) async {
-    final int? id = int.tryParse(slugOrId);
-    if (id == null) return [];
+  // (اختياري) فتح بالتعرّف على id مباشرة
+  Future<Map<String, dynamic>> getProductDetailById(String id) async {
+    final res = await get('/api/products/$id');
+    final data = Map<String, dynamic>.from(res['data'] ?? {});
+    final images = _normalizeImages(
+      data['images'],
+      fallbackImage: data['image'],
+    );
 
-    try {
-      final raw = await get(ApiPaths.relatedProductsById(id));
+    final qty = data['quantity'] ?? 0;
+    final out = (qty == 0) || (data['availableOnWebsite'] == false);
 
-      // نفس فكرة التطبيع
-      final List items;
-      if (raw is Map && raw['data'] is List) {
-        items = raw['data'];
-      } else if (raw is List) {
-        items = raw;
-      } else {
-        return [];
-      }
+    return {
+      'data': {
+        'id': data['id'],
+        'name': data['name'] ?? '',
+        'slug': (data['barcode'] ?? data['id']).toString(),
+        'price': double.tryParse('${data['price']}') ?? 0.0,
+        'price_formatted': data['price']?.toString() ?? '',
+        'original_price':
+            (data['newPrice'] == null)
+                ? null
+                : double.tryParse('${data['newPrice']}'),
+        'original_price_formatted': data['newPrice']?.toString() ?? '',
+        'quantity': qty,
+        'short_description': data['descriptionEn'] ?? data['description'] ?? '',
+        'image_with_sizes': {'origin': images},
+        'image': images.isNotEmpty ? images.first : null,
 
-      return items
-          .whereType<Map<String, dynamic>>()
-          .map<Map<String, dynamic>>((e) => _mapMaherItemToProductJson(e))
-          .toList();
-    } catch (_) {
-      return [];
-    }
+        'reviews_avg': 0.0,
+        'reviews_count': 0,
+        'is_out_of_stock': out,
+        'stock_status_label': out ? 'Out of stock' : 'In stock',
+        'stock_status_html':
+            out
+                ? '<span class="stock out-of-stock">Out of stock</span>'
+                : '<span class="stock in-stock">In stock</span>',
+        'product_options': <dynamic>[],
+        // مرّر التصنيفات بنفس اسم Feld اللي الشاشة هتقرأه
+        'categories':
+            (data['categories'] ?? data['categores']) as List? ?? const [],
+      },
+      'attribute_sets': [],
+      'selected_attributes': [],
+    };
   }
 
-  // Future<List<Map<String, dynamic>>> getRelatedProducts(String slug) async {
-  //   final response = await get('/api/v1/ecommerce/products/$slug/related');
-  //   return List<Map<String, dynamic>>.from(response['data']);
-  // }
-
+  // -------------------- Variations/Related --------------------
   Future<int?> getProductVariationId(
     int productId,
     List<int> attributes,
@@ -280,30 +304,32 @@ class ProductService extends BaseService {
     }
   }
 
-  Future<List<Map<String, dynamic>>> searchProducts(String query) async {
-    final response = await get('/api/v1/ecommerce/products?q=$query');
-    return List<Map<String, dynamic>>.from(response['data']);
-  }
-
-  Future<Map<String, dynamic>> getFlashSaleProducts() async {
+  Future<List<Map<String, dynamic>>> getRelatedProducts(String slugOrId) async {
+    final int? id = int.tryParse(slugOrId);
+    if (id == null) return [];
     try {
-      final response = await get('/api/v1/ecommerce/flash-sales');
-      final List<dynamic> data = response['data'];
-      final flashSale = data[0];
-      return {
-        'endDate': DateTime.parse(flashSale['end_date']),
-        'products': flashSale['products'] as List<dynamic>,
-        'name': flashSale['name'] as String,
-      };
+      final raw = await get(ApiPaths.relatedProductsById(id));
+      final List items;
+      if (raw is Map && raw['data'] is List) {
+        items = raw['data'];
+      } else if (raw is List) {
+        items = raw;
+      } else {
+        return [];
+      }
+      return items
+          .whereType<Map<String, dynamic>>()
+          .map<Map<String, dynamic>>((e) => _mapMaherItemToProductJson(e))
+          .toList();
     } catch (_) {
-      return {};
+      return [];
     }
   }
 
+  // -------------------- Reviews --------------------
   Future<Map<String, dynamic>> getProductReviews(String slug) async {
     try {
-      String endpoint = '/api/v1/ecommerce/products/$slug/reviews';
-      final response = await get(endpoint);
+      final response = await get('/api/v1/ecommerce/products/$slug/reviews');
       return response['data'];
     } catch (e) {
       throw Exception('Failed to load product reviews: $e');
@@ -343,51 +369,40 @@ class ProductService extends BaseService {
     required String comment,
     required List<File> images,
   }) async {
-    try {
-      final request = http.MultipartRequest(
-        'POST',
-        Uri.parse('${AppConfig.apiBaseUrl}/api/v1/ecommerce/reviews'),
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('${AppConfig.apiBaseUrl}/api/v1/ecommerce/reviews'),
+    );
+    final token = await TokenService.getToken();
+    if (token != null) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    request.fields['product_id'] = productId.toString();
+    request.fields['star'] = rating.toString();
+    request.fields['comment'] = comment;
+    for (final file in images) {
+      request.files.add(
+        await http.MultipartFile.fromPath(
+          'images[]',
+          file.path,
+          contentType: MediaType('image', 'jpeg'),
+        ),
       );
-
-      final token = await TokenService.getToken();
-      if (token != null) {
-        request.headers['Authorization'] = 'Bearer $token';
-      }
-
-      request.fields['product_id'] = productId.toString();
-      request.fields['star'] = rating.toString();
-      request.fields['comment'] = comment;
-
-      for (final file in images) {
-        request.files.add(
-          await http.MultipartFile.fromPath(
-            'images[]',
-            file.path,
-            contentType: MediaType('image', 'jpeg'),
-          ),
-        );
-      }
-
-      final streamedResponse = await request.send();
-      final response = await http.Response.fromStream(streamedResponse);
-
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = jsonDecode(response.body);
-        return data;
-      } else {
-        final errorData = jsonDecode(response.body);
-        throw Exception(errorData['message'] ?? 'Failed to submit review');
-      }
-    } catch (e) {
-      rethrow;
+    }
+    final streamed = await request.send();
+    final response = await http.Response.fromStream(streamed);
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      return jsonDecode(response.body);
+    } else {
+      final errorData = jsonDecode(response.body);
+      throw Exception(errorData['message'] ?? 'Failed to submit review');
     }
   }
 
+  // -------------------- Filters/Category --------------------
   Future<Map<String, dynamic>> getFilters(int? categoryId) async {
     String endpoint = '/api/v1/ecommerce/filters';
-    if (categoryId != null) {
-      endpoint += '?category=$categoryId';
-    }
+    if (categoryId != null) endpoint += '?category=$categoryId';
     final response = await get(endpoint);
     return response['data'];
   }
@@ -398,8 +413,7 @@ class ProductService extends BaseService {
     int limit = 9,
     String? order,
   }) async {
-    // fallback لو حد بعت slug فاضي بالخطأ
-    final effectiveSlug = (slug).trim();
+    final effectiveSlug = slug.trim();
     if (effectiveSlug.isEmpty) {
       throw Exception('Empty slug passed to getProductsByCategorySlug');
     }
@@ -409,14 +423,11 @@ class ProductService extends BaseService {
           ..write('?slug=${Uri.encodeComponent(effectiveSlug)}')
           ..write('&page=$page')
           ..write('&limit=$limit');
-
     if (order != null && order.isNotEmpty) {
       buf.write('&order=${Uri.encodeComponent(order)}');
     }
 
-    // دي هتفيدك جدًا في التأكد من اللي بيتبعت
     debugPrint('GET ${buf.toString()}');
-
     final res = await get(buf.toString());
 
     final root = Map<String, dynamic>.from(res);
@@ -425,51 +436,29 @@ class ProductService extends BaseService {
     final rawItems = List.from(list['items'] ?? const []);
     final meta = Map<String, dynamic>.from(list['meta'] ?? {});
 
-    List<Product> products =
+    final products =
         rawItems.map<Product>((raw) {
           final m = Map<String, dynamic>.from(raw);
-
-          // الصور جاية كـ String JSON
-          List<String> images = [];
-          final imgs = m['images'];
-          if (imgs is String && imgs.isNotEmpty) {
-            try {
-              final decoded = jsonDecode(imgs);
-              if (decoded is List) {
-                images = decoded.map((e) => e.toString()).toList();
-              }
-            } catch (_) {}
-          } else if (imgs is List) {
-            images = imgs.map((e) => e.toString()).toList();
-          }
-
+          final images = _normalizeImages(
+            m['images'],
+            fallbackImage: m['image'],
+          );
           final qty = m['quantity'] ?? 0;
           final out = (qty == 0) || (m['availableOnWebsite'] == false);
 
-          // نكوّن JSON شبه اللي متعوّد عليه الموديل Product
           final productJson = {
             'id': m['id'],
             'name': m['name'] ?? '',
-            // مفيش slug للمنتج هنا، فهناخد barcode أو id
             'slug': (m['barcode'] ?? m['id']).toString(),
-
             'price': double.tryParse('${m['price']}') ?? 0.0,
             'price_formatted': m['price']?.toString() ?? '',
-
             'original_price':
                 (m['newPrice'] == null)
                     ? null
                     : double.tryParse('${m['newPrice']}'),
             'original_price_formatted': m['newPrice']?.toString() ?? '',
-
-            // عشان getThumbnailUrl يشتغل معاك زي باقي السيستم
-            'image_with_sizes': {
-              'origin':
-                  images, // سيبها أسماء ملفات لو كودك بيضيف الدومين تلقائيًا
-            },
+            'image_with_sizes': {'origin': images},
             'image': images.isNotEmpty ? images.first : null,
-
-            // حاجات الـ ProductCard المطلوبة
             'reviews_avg': 0.0,
             'reviews_count': 0,
             'is_out_of_stock': out,
@@ -478,7 +467,7 @@ class ProductService extends BaseService {
                 out
                     ? '<span class="stock out-of-stock">Out of stock</span>'
                     : '<span class="stock in-stock">In stock</span>',
-            'product_options': <dynamic>[], // فاضي آمن
+            'product_options': <dynamic>[],
           };
 
           return Product.fromJson(productJson);
@@ -492,58 +481,6 @@ class ProductService extends BaseService {
         'current_page': meta['currentPage'] ?? page,
         'per_page': meta['itemsPerPage'] ?? limit,
       },
-    };
-  }
-
-  // (اختياري) لو فتحتِ التفاصيل بالـ id
-  Future<Map<String, dynamic>> getProductDetailById(String id) async {
-    final res = await get('/api/products/$id');
-    final data = Map<String, dynamic>.from(res['data'] ?? {});
-
-    // صور
-    List<String> images = [];
-    final im = data['images'];
-    if (im is String && im.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(im);
-        if (decoded is List) images = decoded.map((e) => e.toString()).toList();
-      } catch (_) {}
-    } else if (im is List) {
-      images = im.map((e) => e.toString()).toList();
-    }
-
-    final qty = data['quantity'] ?? 0;
-    final out = (qty == 0) || (data['availableOnWebsite'] == false);
-
-    return {
-      'data': {
-        'id': data['id'],
-        'name': data['name'] ?? '',
-        'slug': (data['barcode'] ?? data['id']).toString(),
-        'price': double.tryParse('${data['price']}') ?? 0.0,
-        'price_formatted': data['price']?.toString() ?? '',
-        'original_price':
-            (data['newPrice'] == null)
-                ? null
-                : double.tryParse('${data['newPrice']}'),
-        'original_price_formatted': data['newPrice']?.toString() ?? '',
-        'quantity': qty,
-        'short_description': data['descriptionEn'] ?? data['description'] ?? '',
-        'image_with_sizes': {'origin': images},
-        'image': images.isNotEmpty ? images.first : null,
-
-        'reviews_avg': 0.0,
-        'reviews_count': 0,
-        'is_out_of_stock': out,
-        'stock_status_label': out ? 'Out of stock' : 'In stock',
-        'stock_status_html':
-            out
-                ? '<span class="stock out-of-stock">Out of stock</span>'
-                : '<span class="stock in-stock">In stock</span>',
-        'product_options': <dynamic>[],
-      },
-      'attribute_sets': [],
-      'selected_attributes': [],
     };
   }
 }

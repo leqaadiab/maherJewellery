@@ -106,25 +106,25 @@ class _SearchScreenState extends State<SearchScreen> {
       });
     }
 
-    try {
-      final result = await _productService.searchProducts(query);
-      if (mounted) {
-        setState(() {
-          _products = result.map((e) => Product.fromJson(e)).toList();
-          _isLoading = false;
-        });
-        // Save the search query if we got results
-        if (_products.isNotEmpty) {
-          await _saveRecentSearch(query);
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-      }
-    }
+    // try {
+    //   final result = await _productService.searchProducts(query);
+    //   if (mounted) {
+    //     setState(() {
+    //       _products = result.map((e) => Product.fromJson(e)).toList();
+    //       _isLoading = false;
+    //     });
+    //     // Save the search query if we got results
+    //     if (_products.isNotEmpty) {
+    //       await _saveRecentSearch(query);
+    //     }
+    //   }
+    // } catch (e) {
+    //   if (mounted) {
+    //     setState(() {
+    //       _isLoading = false;
+    //     });
+    //   }
+    // }
   }
 
   void _onRecentSearchSelected(String query) {

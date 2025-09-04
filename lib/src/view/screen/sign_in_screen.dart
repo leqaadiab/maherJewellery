@@ -5,7 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:martfury/core/app_config.dart';
-import 'package:martfury/src/model/auth_response.dart'; // <-- IMPORTANT
+import 'package:martfury/src/model/auth_response.dart';
 import 'package:martfury/src/model/login_request.dart';
 import 'package:martfury/src/service/auth_service.dart';
 import 'package:martfury/src/service/biometric_service.dart';
@@ -18,8 +18,6 @@ import 'package:martfury/src/view/screen/main_screen.dart';
 import 'package:martfury/src/view/screen/sign_up_screen.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:twitter_login/twitter_login.dart';
-
-import '../../service/wishlist_service.dart';
 
 class SignInScreen extends StatefulWidget {
   const SignInScreen({super.key});
@@ -91,8 +89,6 @@ class _SignInScreenState extends State<SignInScreen> {
         final token = await BiometricService.getBiometricToken();
         if (token != null) {
           await TokenService.saveToken(token);
-          await WishlistService.cacheUserIdFromProfile();
-
           try {
             await NotificationService.registerDeviceToken();
           } catch (e) {

@@ -1,248 +1,289 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:martfury/src/service/base_service.dart';
+import 'package:martfury/src/service/endpoints.dart';
 import 'package:martfury/src/service/profile_service.dart';
 import 'package:martfury/src/service/token_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class WishlistService extends BaseService {
-  // ====== API paths ======
-  static const String _wishlistBase = '/api/wishlist';
-  static const String _wishlistSearch = '/api/wishlist/search';
-  static const String _wishlistFindOne = '/api/wishlist/findOne';
-
-  // ====== Local storage keys ======
   static const String _kUserIdKey = 'wishlist_user_id';
   static const String _kApiUrlKey = 'wishlist_last_api_url';
   static const String _kCountKey = 'wishlist_count';
 
-  // in-memory cache
   static int? _memUserId;
+  static final StreamController<int> _countCtrl =
+      StreamController<int>.broadcast();
+  static Stream<int> get wishlistCountStream => _countCtrl.stream;
 
-  /// Clear cached userId if API base URL changed (to avoid mixing envs).
   static Future<void> checkAndClearWishlistOnApiChange() async {
     final prefs = await SharedPreferences.getInstance();
     final last = prefs.getString(_kApiUrlKey);
     final current = BaseService.baseUrl;
+
     if (last != null && last != current) {
       await prefs.remove(_kUserIdKey);
       await prefs.remove(_kCountKey);
       _memUserId = null;
     }
+
     await prefs.setString(_kApiUrlKey, current);
   }
 
-  static Future<void> cacheUserIdFromProfile() async {
-    final id = await _fetchUserIdFromProfile();
-    if (id != null) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(_kUserIdKey, id);
-      _memUserId = id;
-    }
-  }
-
-  static StreamController<int> _countCtrl = StreamController<int>.broadcast();
-  static Stream<int> get wishlistCountStream => _countCtrl.stream;
-
-  static Future<int> _resolveUserId({bool forceRefresh = false}) async {
-    if (!forceRefresh && _memUserId != null) return _memUserId!;
+  static Future<int?> _getUserId() async {
+    if (_memUserId != null) return _memUserId;
 
     final prefs = await SharedPreferences.getInstance();
-
-    if (!forceRefresh && prefs.containsKey(_kUserIdKey)) {
-      final v = prefs.getInt(_kUserIdKey);
-      if (v != null && v > 0) {
-        _memUserId = v;
-        return v;
-      }
+    if (prefs.containsKey(_kUserIdKey)) {
+      _memUserId = prefs.getInt(_kUserIdKey);
+      return _memUserId;
     }
 
-    // Try extract from JWT if present
-    final token = await TokenService.getToken();
-    if (token != null && token.isNotEmpty) {
-      final fromJwt = _tryUserIdFromJwt(token);
-      if (fromJwt != null && fromJwt > 0) {
-        await prefs.setInt(_kUserIdKey, fromJwt);
-        _memUserId = fromJwt;
-        return fromJwt;
-      }
-    }
-
-    final fromProfile = await _fetchUserIdFromProfile();
-    if (fromProfile != null && fromProfile > 0) {
-      await prefs.setInt(_kUserIdKey, fromProfile);
-      _memUserId = fromProfile;
-      return fromProfile;
-    }
-
-    throw Exception('Could not resolve userId');
-  }
-
-  static int? _tryParseInt(dynamic v) {
-    if (v == null) return null;
-    if (v is int) return v;
-    if (v is num) return v.toInt();
-    final s = v.toString();
-    return int.tryParse(s);
-  }
-
-  static int? _tryUserIdFromJwt(String jwt) {
     try {
-      final parts = jwt.split('.');
-      if (parts.length < 2) return null;
-      String normalized = base64.normalize(parts[1]);
-      final payloadMap = json.decode(utf8.decode(base64.decode(normalized)));
-
-      // try common keys
-      final keys = ['id', 'userId', 'usersId', 'sub', 'uid'];
-      for (final k in keys) {
-        if (payloadMap[k] != null) {
-          final v = _tryParseInt(payloadMap[k]);
-          if (v != null && v > 0) return v;
-        }
+      final userId =
+          await _getUserIdFromProfile() ?? await _getUserIdFromToken();
+      if (userId != null) {
+        _memUserId = userId;
+        await prefs.setInt(_kUserIdKey, userId);
+        return userId;
       }
-      return null;
-    } catch (_) {
-      return null;
+    } catch (e) {
+      if (kDebugMode) {
+        print('Failed to get user ID: $e');
+      }
     }
+
+    return null;
   }
 
-  static Future<int?> _fetchUserIdFromProfile() async {
+  static Future<int?> _getUserIdFromProfile() async {
     try {
       final profile = await ProfileService().getProfile();
-      // accept multiple shapes
-      final id =
-          _tryParseInt(profile['id']) ??
-          _tryParseInt(profile['userId']) ??
-          _tryParseInt(profile['usersId']) ??
-          (profile['user'] is Map
-              ? _tryParseInt((profile['user'] as Map)['id'])
-              : null) ??
-          (profile['data'] is Map
-              ? _tryParseInt((profile['data'] as Map)['id'])
-              : null);
-      return id;
-    } catch (_) {
+      return _extractUserId(profile);
+    } catch (e) {
+      if (kDebugMode) {
+        print('Failed to get user ID from profile: $e');
+      }
       return null;
     }
   }
 
-  Future<Map<String, dynamic>> createWishlist(String productId) async {
-    // must be logged in
-    final token = await TokenService.getToken();
-    if (token == null || token.isEmpty) {
-      throw Exception('You must be logged in to use wishlist.');
-    }
-
-    final uid = await _resolveUserId();
-    final pid = _tryParseInt(productId);
-    if (uid == null || pid == null) {
-      throw Exception('Could not resolve userId/productId');
-    }
-
-    final res = await post(_wishlistBase, {'usersId': uid, 'productsId': pid});
-    return _unwrap(res);
-  }
-
-  Future<void> removeFromWishlist(String productId) async {
-    final token = await TokenService.getToken();
-    if (token == null || token.isEmpty) {
-      throw Exception('You must be logged in to use wishlist.');
-    }
-
-    final uid = await _resolveUserId();
-    final pid = _tryParseInt(productId);
-    if (uid == null || pid == null) {
-      throw Exception('Could not resolve userId/productId');
-    }
-
-    final found = await post(_wishlistFindOne, {
-      'usersId': uid,
-      'productsId': pid,
-    });
-
-    final row =
-        (found is Map && found['data'] is Map)
-            ? found['data'] as Map
-            : (found is Map ? found : <String, dynamic>{});
-
-    final rowId = _tryParseInt(row['id']) ?? _tryParseInt(found['id']);
-    if (rowId == null) {
-      // nothing to delete -> treat as success
-      return;
-    }
-
-    await delete('$_wishlistBase/$rowId', {});
-  }
-
-  Future<Map<String, dynamic>> getWishlist() async {
-    final token = await TokenService.getToken();
-    if (token == null || token.isEmpty) {
-      // not logged -> empty list
-      return {'items': []};
-    }
-
-    final uid = await _resolveUserId();
-    final res = await post(_wishlistSearch, {'usersId': uid});
-
-    final data = _unwrap(res);
-
-    // Normalize to { items: [...] } for the app
-    if (data['items'] is List) {
-      return {'items': data['items']};
-    }
-    if (data['rows'] is List) {
-      return {'items': data['rows']};
-    }
-    if (data is Map && data.isNotEmpty) {
-      return {
-        'items': [data],
-      };
-    }
-    return {'items': []};
-  }
-
-  /// Count (uses search and caches a bit).
-  static Future<int> getWishlistCount() async {
+  static Future<int?> _getUserIdFromToken() async {
     try {
       final token = await TokenService.getToken();
-      if (token == null || token.isEmpty) return 0;
-
-      final uid = await _resolveUserId();
-      final svc = WishlistService();
-      final res = await svc.post(_wishlistSearch, {'usersId': uid});
-      final data = svc._unwrap(res);
-
-      int count = 0;
-      if (data['count'] is int) {
-        count = data['count'] as int;
-      } else if (data['items'] is List) {
-        count = (data['items'] as List).length;
-      } else if (data['rows'] is List) {
-        count = (data['rows'] as List).length;
+      if (token != null) {
+        return _extractUserIdFromToken(token);
       }
+    } catch (e) {
+      if (kDebugMode) {
+        print('Failed to get user ID from token: $e');
+      }
+    }
+    return null;
+  }
+
+  static int? _extractUserId(dynamic data) {
+    if (data is! Map<String, dynamic>) return null;
+
+    const keys = ['id', 'userId', 'usersId', 'user_id'];
+
+    for (final key in keys) {
+      final value = data[key];
+      if (value != null) {
+        if (value is int) return value;
+        if (value is String) return int.tryParse(value);
+      }
+    }
+
+    // Check nested objects
+    if (data['user'] is Map<String, dynamic>) {
+      final userId = _extractUserId(data['user']);
+      if (userId != null) return userId;
+    }
+
+    if (data['data'] is Map<String, dynamic>) {
+      final userId = _extractUserId(data['data']);
+      if (userId != null) return userId;
+    }
+
+    return null;
+  }
+
+  static int? _extractUserIdFromToken(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length < 2) return null;
+
+      final normalized = base64.normalize(parts[1]);
+      final payload = json.decode(utf8.decode(base64.decode(normalized)));
+
+      return _extractUserId(payload);
+    } catch (e) {
+      if (kDebugMode) {
+        print('Failed to extract user ID from token: $e');
+      }
+      return null;
+    }
+  }
+
+  // ==================== API Operations ====================
+  Future<Map<String, dynamic>> getWishlist() async {
+    try {
+      final response = await get(ApiPaths.wishlist);
+      return _normalizeWishlistResponse(response);
+    } catch (e) {
+      if (kDebugMode) {
+        print('Error fetching wishlist: $e');
+      }
+      return {'items': [], 'error': e.toString()};
+    }
+  }
+
+  Future<Map<String, dynamic>> addToWishlist(int productId) async {
+    try {
+      final userId = await _getUserId();
+      if (userId == null) {
+        throw Exception('User not authenticated');
+      }
+
+      final response = await post(ApiPaths.wishlist, {
+        'usersId': userId,
+        'productsId': productId,
+      });
+
+      await getWishlistCount();
+      return _normalizeResponse(response);
+    } catch (e) {
+      if (kDebugMode) {
+        print('Error adding to wishlist: $e');
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> removeFromWishlistByProductId(int productId) async {
+    try {
+      final wishlist = await getWishlist();
+      final items = wishlist['items'] as List<dynamic>? ?? [];
+
+      for (final item in items) {
+        final productData =
+            item['productsId'] is Map ? item['productsId'] : item;
+        final dynamic itemProductId = productData['id'];
+
+        // Safely compare product IDs
+        int? actualProductId;
+        if (itemProductId is int) {
+          actualProductId = itemProductId;
+        } else if (itemProductId is String) {
+          actualProductId = int.tryParse(itemProductId);
+        }
+
+        if (actualProductId == productId) {
+          final dynamic wishlistItemId = item['id'];
+          if (wishlistItemId != null) {
+            int? actualWishlistId;
+            if (wishlistItemId is int) {
+              actualWishlistId = wishlistItemId;
+            } else if (wishlistItemId is String) {
+              actualWishlistId = int.tryParse(wishlistItemId);
+            }
+
+            if (actualWishlistId != null) {
+              return await removeFromWishlist(actualWishlistId);
+            }
+          }
+        }
+      }
+
+      return false; // Item not found in wishlist
+    } catch (e) {
+      if (kDebugMode) {
+        print('Error removing from wishlist by product ID: $e');
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> removeFromWishlist(int wishlistItemId) async {
+    try {
+      await delete('${ApiPaths.wishlist}/$wishlistItemId');
+      await getWishlistCount();
+      return true;
+    } catch (e) {
+      if (kDebugMode) {
+        print('Error removing from wishlist: $e');
+      }
+      return false;
+    }
+  }
+
+  int? _parseProductId(dynamic id) {
+    if (id == null) return null;
+    if (id is int) return id;
+    if (id is String) return int.tryParse(id);
+    return null;
+  }
+
+  static Future<int> getWishlistCount() async {
+    try {
+      final wishlistService = WishlistService();
+      final response = await wishlistService.getWishlist();
+      final items = response['items'] as List<dynamic>? ?? [];
+      final count = items.length;
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt(_kCountKey, count);
       _countCtrl.add(count);
+
       return count;
-    } catch (_) {
+    } catch (e) {
+      if (kDebugMode) {
+        print('Error getting wishlist count: $e');
+      }
       return 0;
     }
   }
 
-  // ====== utils ======
-  Map<String, dynamic> _unwrap(dynamic res) {
-    if (res is Map<String, dynamic>) {
-      if (res['data'] is Map<String, dynamic>) {
-        return Map<String, dynamic>.from(res['data']);
-      }
-      if (res['result'] is Map<String, dynamic>) {
-        return Map<String, dynamic>.from(res['result']);
-      }
-      return res;
+  // ==================== Response Normalization ====================
+  Map<String, dynamic> _normalizeWishlistResponse(dynamic response) {
+    if (response is! Map<String, dynamic>) return {'items': []};
+
+    if (response.containsKey('data') && response['data'] is List) {
+      return {'items': response['data']};
     }
-    return {'data': res};
+
+    if (response.containsKey('items')) {
+      return response;
+    }
+
+    if (response.containsKey('rows')) {
+      return {'items': response['rows']};
+    }
+
+    return {'items': []};
+  }
+
+  Map<String, dynamic> _normalizeResponse(dynamic response) {
+    if (response is! Map<String, dynamic>) return {'items': []};
+
+    if (response.containsKey('data')) {
+      final data = response['data'];
+      if (data is Map) return Map<String, dynamic>.from(data);
+      if (data is List) return {'items': data};
+    }
+
+    if (response.containsKey('items')) return response;
+    if (response.containsKey('rows')) return {'items': response['rows']};
+
+    return response;
+  }
+
+  static Future<void> clearUserId() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kUserIdKey);
+    _memUserId = null;
   }
 }

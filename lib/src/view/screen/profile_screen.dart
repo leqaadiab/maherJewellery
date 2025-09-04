@@ -18,7 +18,6 @@ import 'package:martfury/src/service/language_change_service.dart';
 import 'package:martfury/src/service/language_service.dart';
 import 'package:martfury/src/service/profile_service.dart';
 import 'package:martfury/src/service/token_service.dart';
-import 'package:martfury/src/service/wishlist_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/utils/restart_widget.dart';
@@ -34,6 +33,8 @@ import 'package:martfury/src/view/screen/webview_screen.dart';
 import 'package:martfury/src/view/screen/wishlist_screen.dart';
 import 'package:martfury/src/view/widget/currency_selection_modal.dart';
 import 'package:martfury/src/view/widget/language_selection_modal.dart';
+
+import '../../service/wishlist_service.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -94,6 +95,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     });
   }
 
+  //todo wishlist
+  //
   Future<void> _loadWishlistCount() async {
     final count = await WishlistService.getWishlistCount();
     if (mounted) {

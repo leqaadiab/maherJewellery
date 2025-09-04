@@ -13,7 +13,6 @@ import 'package:martfury/src/service/compare_service.dart';
 import 'package:martfury/src/service/custom_translation_loader.dart';
 import 'package:martfury/src/service/language_service.dart';
 import 'package:martfury/src/service/notification_service.dart';
-import 'package:martfury/src/service/token_service.dart';
 import 'package:martfury/src/service/wishlist_service.dart';
 import 'package:martfury/src/theme/app_theme.dart';
 import 'package:martfury/src/utils/restart_widget.dart';
@@ -49,16 +48,12 @@ void main() async {
 
   await EasyLocalization.ensureInitialized();
 
-  // Check if API URL has changed and clear cart, wishlist, and compare data if needed
   await Future.wait([
     CartService.checkAndClearCartOnApiChange(),
-    WishlistService.checkAndClearWishlistOnApiChange(),
     CompareService.checkAndClearCompareOnApiChange(),
+    WishlistService.checkAndClearWishlistOnApiChange(),
   ]);
-  final token = await TokenService.getToken();
-  if (token != null && token.isNotEmpty) {
-    await WishlistService.cacheUserIdFromProfile(); // NEW
-  }
+
   // Initialize FCM push notifications only if Firebase is available
   if (firebaseInitialized) {
     try {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
@@ -35,6 +36,10 @@ class ProductDetailScreen extends StatefulWidget {
 }
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
+  final WishlistService _wishlistService = WishlistService();
+  bool _isWishlisted = false;
+  bool _isAddingToWishlist = false;
+  bool _isRemovingFromWishlist = false;
   int _quantity = 1;
   int _selectedImageIndex = 0;
   final PageController _pageController = PageController();
@@ -67,13 +72,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   final ProductService _productService = ProductService();
   List<Review> _reviews = [];
   bool _hasReviewed = false;
-  bool _isWishlisted = false;
   bool _isLoadingReviews = true;
   String? _reviewError;
   final CartService _cartService = CartService();
-  bool _isAddingToWishlist = false;
-  bool _isRemovingFromWishlist = false;
-  final WishlistService _wishlistService = WishlistService();
   final CompareService _compareService = CompareService();
   bool _isAddingToCompare = false;
   bool _isLoggedIn = false;
@@ -95,6 +96,134 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     _checkLoginStatus();
     _setupCurrencyChangeListener();
     _setupLanguageChangeListener();
+  }
+
+  Future<void> _toggleWishlist() async {
+    if (_productDetail.isEmpty) return;
+
+    // Check if user is logged in
+    if (!_isLoggedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('product.login_to_use_wishlist'.tr()),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    // Show loading state
+    if (_isWishlisted) {
+      setState(() => _isRemovingFromWishlist = true);
+    } else {
+      setState(() => _isAddingToWishlist = true);
+    }
+
+    try {
+      final productId = _productDetail['id'] as int?;
+      if (productId == null) throw Exception('Invalid product ID');
+
+      if (_isWishlisted) {
+        // Remove from wishlist
+        final success = await _wishlistService.removeFromWishlistByProductId(
+          productId,
+        );
+
+        if (success && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('product.removed_from_wishlist'.tr()),
+              backgroundColor: AppColors.success,
+            ),
+          );
+          // Update local state immediately
+          setState(() => _isWishlisted = false);
+        } else if (!success && mounted) {
+          throw Exception('Failed to remove from wishlist');
+        }
+      } else {
+        // Add to wishlist
+        await _wishlistService.addToWishlist(productId);
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('product.added_to_wishlist'.tr()),
+              backgroundColor: AppColors.success,
+            ),
+          );
+          // Update local state immediately
+          setState(() => _isWishlisted = true);
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _isWishlisted
+                  ? 'product.failed_to_remove_from_wishlist'.tr()
+                  : 'product.failed_to_add_to_wishlist'.tr(),
+            ),
+            backgroundColor: AppColors.error,
+          ),
+        );
+        // Revert the state on error
+        setState(() => _isWishlisted = !_isWishlisted);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isAddingToWishlist = false;
+          _isRemovingFromWishlist = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadWishlist() async {
+    try {
+      final response = await _wishlistService.getWishlist();
+      final items = response['items'] as List<dynamic>? ?? [];
+
+      if (mounted) {
+        setState(() {
+          _isWishlisted = items.any((item) {
+            try {
+              final productData =
+                  item['productsId'] is Map ? item['productsId'] : item;
+              final dynamic itemProductId = productData['id'];
+              final currentProductId = _productDetail['id'];
+
+              // Handle different ID types
+              if (itemProductId is int && currentProductId is int) {
+                return itemProductId == currentProductId;
+              } else if (itemProductId is String &&
+                  currentProductId is String) {
+                return itemProductId == currentProductId;
+              } else if (itemProductId is int && currentProductId is String) {
+                return itemProductId.toString() == currentProductId;
+              } else if (itemProductId is String && currentProductId is int) {
+                return itemProductId == currentProductId.toString();
+              }
+              return false;
+            } catch (e) {
+              if (kDebugMode) {
+                print('Error checking wishlist item: $e');
+              }
+              return false;
+            }
+          });
+        });
+      }
+    } catch (e) {
+      if (kDebugMode) {
+        print('Error loading wishlist: $e');
+      }
+      if (mounted) {
+        setState(() => _isWishlisted = false);
+      }
+    }
   }
 
   Future<void> _checkLoginStatus() async {
@@ -142,7 +271,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     try {
       final String? productSlug = widget.product['slug']?.toString();
       final String? productId = widget.product['id']?.toString();
-
       Map<String, dynamic> productDetail;
 
       if (productSlug != null && productSlug.isNotEmpty) {
@@ -153,8 +281,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         throw Exception('No product identifier (slug or id) provided');
       }
 
-      final relatedProducts =
-          <Map<String, dynamic>>[]; // مفيش endpoint واضح، خليه فاضي مؤقتًا
+      final relatedProducts = <Map<String, dynamic>>[]; // مؤقت فاضي
 
       if (mounted) {
         setState(() {
@@ -177,38 +304,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
           _error = e.toString();
           _isLoading = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to load product details: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
       }
     }
-  }
-
-  Future<void> _loadWishlist() async {
-    final response = await _wishlistService.getWishlist();
-
-    if (!mounted) return;
-    final items = response['items'];
-    List itemsList = [];
-    if (items is List) {
-      itemsList = items;
-    } else if (items is Map) {
-      itemsList = items.values.toList();
-    }
-
-    setState(() {
-      _isWishlisted = itemsList.any((item) {
-        try {
-          final slug = (item['slug'] ?? item['product']?['slug'])?.toString();
-          return slug == widget.product['slug'];
-        } catch (_) {
-          return false;
-        }
-      });
-    });
   }
 
   Future<void> _loadReviews() async {
@@ -839,80 +936,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       if (mounted) {
         setState(() {
           _isSubmittingReview = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _addToWishlist() async {
-    if (_productDetail.isEmpty) return;
-
-    setState(() {
-      _isAddingToWishlist = true;
-    });
-
-    try {
-      await _wishlistService.createWishlist(_productDetail['id'].toString());
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('product.added_to_wishlist'.tr()),
-            backgroundColor: AppColors.success,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('product.failed_to_add_to_wishlist'.tr()),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    } finally {
-      _loadWishlist();
-      if (mounted) {
-        setState(() {
-          _isAddingToWishlist = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _removeFromWishlist() async {
-    if (_productDetail.isEmpty) return;
-
-    setState(() {
-      _isRemovingFromWishlist = true;
-    });
-
-    try {
-      await _wishlistService.removeFromWishlist(
-        _productDetail['id'].toString(),
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('product.removed_from_wishlist'.tr()),
-            backgroundColor: AppColors.success,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('product.failed_to_remove_from_wishlist'.tr()),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    } finally {
-      _loadWishlist();
-      if (mounted) {
-        setState(() {
-          _isRemovingFromWishlist = false;
         });
       }
     }
@@ -1997,7 +2020,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final categories = (_productDetail['categories'] as List?) ?? const [];
+    final categories =
+        (_productDetail['categories'] ?? _productDetail['categores'])
+            as List? ??
+        const [];
     return Scaffold(
       backgroundColor: AppColors.getBackgroundColor(context),
       appBar: AppBar(
@@ -2129,51 +2155,78 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                           aspectRatio: 1,
                           child: Stack(
                             children: [
-                              PageView.builder(
-                                controller: _pageController,
-                                onPageChanged: (index) {
-                                  setState(() {
-                                    _selectedImageIndex = index;
-                                  });
-                                },
-                                itemCount: _productImages.length,
-                                itemBuilder: (context, index) {
-                                  return Image.network(
-                                    _productImages[index],
-                                    fit: BoxFit.fitHeight,
-                                  );
-                                },
-                              ),
-
-                              Positioned(
-                                top: 16,
-                                right: 16,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.getPrimaryTextColor(
+                              if (_productImages.isEmpty)
+                                Center(
+                                  child: Icon(
+                                    Icons.image_not_supported_outlined,
+                                    size: 56,
+                                    color: AppColors.getSecondaryTextColor(
                                       context,
-                                    ).withValues(alpha: 0.6),
-                                    borderRadius: BorderRadius.circular(16),
+                                    ),
                                   ),
-                                  child: Text(
-                                    '${_selectedImageIndex + 1} / ${_productImages.length}',
-                                    style: kAppTextStyle(
-                                      color: AppColors.getCardBackgroundColor(
-                                        context,
+                                )
+                              else
+                                PageView.builder(
+                                  controller: _pageController,
+                                  onPageChanged:
+                                      (i) => setState(
+                                        () => _selectedImageIndex = i,
                                       ),
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
+                                  itemCount: _productImages.length,
+                                  itemBuilder: (context, index) {
+                                    final url = _productImages[index];
+                                    return Image.network(
+                                      url,
+                                      fit: BoxFit.contain, // يمنع الـ overflow
+                                      errorBuilder:
+                                          (_, __, ___) => Center(
+                                            child: Icon(
+                                              Icons.broken_image_outlined,
+                                              size: 48,
+                                              color:
+                                                  AppColors.getSecondaryTextColor(
+                                                    context,
+                                                  ),
+                                            ),
+                                          ),
+                                      // اختياري: حافظ Cache
+                                      // loadingBuilder: (_, child, progress) => progress == null
+                                      //     ? child
+                                      //     : Center(child: CircularProgressIndicator()),
+                                    );
+                                  },
+                                ),
+                              if (_productImages.isNotEmpty)
+                                Positioned(
+                                  top: 16,
+                                  right: 16,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.getPrimaryTextColor(
+                                        context,
+                                      ).withValues(alpha: .6),
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                    child: Text(
+                                      '${_selectedImageIndex + 1} / ${_productImages.length}',
+                                      style: kAppTextStyle(
+                                        color: AppColors.getCardBackgroundColor(
+                                          context,
+                                        ),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
                             ],
                           ),
                         ),
+
                         Padding(
                           padding: const EdgeInsets.all(16),
                           child: Column(
@@ -2348,6 +2401,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                         ),
                                         const SizedBox(width: 8),
                                         // Wishlist button
+                                        // Wishlist button
                                         Container(
                                           width: 44,
                                           height: 44,
@@ -2366,13 +2420,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                                 _isAddingToWishlist ||
                                                         _isRemovingFromWishlist
                                                     ? null
-                                                    : () {
-                                                      if (_isWishlisted) {
-                                                        _removeFromWishlist();
-                                                      } else {
-                                                        _addToWishlist();
-                                                      }
-                                                    },
+                                                    : _toggleWishlist, // Use the new toggle method
                                             icon:
                                                 _isAddingToWishlist ||
                                                         _isRemovingFromWishlist
@@ -2392,7 +2440,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                                           ? Icons.favorite
                                                           : Icons
                                                               .favorite_border,
-                                                      color: AppColors.error,
+                                                      color:
+                                                          _isWishlisted
+                                                              ? AppColors.error
+                                                              : AppColors.getSecondaryTextColor(
+                                                                context,
+                                                              ),
                                                       size: 20,
                                                     ),
                                           ),

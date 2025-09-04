@@ -67,10 +67,8 @@ class _ProductScreenState extends State<ProductScreen> {
   int _cartCount = 0;
   StreamSubscription<int>? _cartCountSubscription;
 
-  /// صفحة ورقم عناصر للتحميل التدريجي
   int _currentPage = 1;
   int _lastPage = 1;
-  final int _perPage = 10;
 
   final ScrollController _scrollController = ScrollController();
 
@@ -217,14 +215,16 @@ class _ProductScreenState extends State<ProductScreen> {
         if (key == 'categories' &&
             widget.categoryId != null &&
             value.length == 1 &&
-            value[0] == widget.categoryId)
+            value[0] == widget.categoryId) {
           return;
+        }
 
         if (key == 'brands' &&
             widget.brandId != null &&
             value.length == 1 &&
-            value[0] == widget.brandId)
+            value[0] == widget.brandId) {
           return;
+        }
 
         active++;
       }

@@ -1,35 +1,49 @@
+import 'package:easy_localization/easy_localization.dart'
+    hide StringTranslateExtension;
 import 'package:flutter/material.dart';
-import 'package:easy_localization/easy_localization.dart' hide StringTranslateExtension;
 import 'package:martfury/src/theme/app_colors.dart';
 
 class ProductCard extends StatelessWidget {
   final String imageUrl;
   final String title;
   final double price;
-  final double originalPrice;
+  final double? originalPrice; // Make originalPrice optional
   final int? reviewsCount;
   final double? rating;
   final String? seller;
   final VoidCallback? onTap;
-  final String priceFormatted;
-  final String originalPriceFormatted;
+  final String? priceFormatted;
+  final String? originalPriceFormatted;
 
   const ProductCard({
     Key? key,
     required this.imageUrl,
     required this.title,
     required this.price,
-    required this.originalPrice,
+    this.originalPrice, // Now optional
     this.reviewsCount,
     this.rating,
     this.seller,
     this.onTap,
-    required this.priceFormatted,
-    required this.originalPriceFormatted,
+    this.priceFormatted,
+    this.originalPriceFormatted,
   }) : super(key: key);
+
+  // Helper method to format price
+  String _formatPrice(double price) {
+    return '\$${price.toStringAsFixed(2)}';
+  }
 
   @override
   Widget build(BuildContext context) {
+    // Use formatted prices if provided, otherwise format the numeric prices
+    final String displayPrice = priceFormatted ?? _formatPrice(price);
+    final bool hasOriginalPrice = originalPrice != null && originalPrice! > 0;
+    final bool hasDiscount = hasOriginalPrice && price != originalPrice;
+    final String displayOriginalPrice =
+        originalPriceFormatted ??
+        (hasOriginalPrice ? _formatPrice(originalPrice!) : '');
+
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -77,7 +91,7 @@ class ProductCard extends StatelessWidget {
                 children: [
                   // Title with fixed height for 2 lines
                   SizedBox(
-                    height: 14 * 1.2 * 2, // fontSize * lineHeight * maxLines
+                    height: 11 * 1.2 * 2, // fontSize * lineHeight * maxLines
                     child: Text(
                       title,
                       maxLines: 2,
@@ -90,14 +104,13 @@ class ProductCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 4),
                   // Price section
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        priceFormatted,
+                        displayPrice,
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
@@ -105,24 +118,22 @@ class ProductCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 1),
-                      // Always show the original price line space
-                      SizedBox(
-                        height: 14, // Height for original price text (12px + padding)
-                        child: price != originalPrice
-                            ? Text(
-                                originalPriceFormatted,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  decoration: TextDecoration.lineThrough,
-                                  color: AppColors.originalPriceColor,
-                                ),
-                              )
-                            : null, // Empty space when no sale price
-                      ),
+                      // Show original price only if there's a valid original price and discount
+                      if (hasDiscount) ...[
+                        Text(
+                          displayOriginalPrice,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            decoration: TextDecoration.lineThrough,
+                            color: AppColors.originalPriceColor,
+                          ),
+                        ),
+                      ], // Empty space when no sale price
                     ],
                   ),
                   // Rating and seller info
-                  if (rating != null || (seller != null && seller!.isNotEmpty)) ...[
+                  if (rating != null ||
+                      (seller != null && seller!.isNotEmpty)) ...[
                     const SizedBox(height: 4),
                     if (rating != null) ...[
                       Row(
@@ -155,9 +166,14 @@ class ProductCard extends StatelessWidget {
                         ],
                       ),
                     ],
-                    if (seller != null && seller!.isNotEmpty && rating == null) ...[
+                    if (seller != null &&
+                        seller!.isNotEmpty &&
+                        rating == null) ...[
                       Text(
-                        context.tr('product.by_seller', namedArgs: {'seller': seller!}),
+                        context.tr(
+                          'product.by_seller',
+                          namedArgs: {'seller': seller!},
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

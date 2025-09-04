@@ -58,22 +58,22 @@ class HomeController extends GetxController {
 
     try {
       // 1) Flash sale
-      try {
-        final flashSaleData = await _productService.getFlashSaleProducts();
-        if (flashSaleData.isNotEmpty) {
-          flashSaleEndTime.value = flashSaleData['endDate'] as DateTime?;
-          flashSaleName.value = flashSaleData['name'] as String? ?? '';
-          final list = (flashSaleData['products'] as List?) ?? const [];
-          flashSaleProducts.assignAll(
-            list.map<Map<String, dynamic>>((e) => Map<String, dynamic>.from(e)),
-          );
-        } else {
-          flashSaleProducts.clear();
-        }
-      } catch (e) {
-        debugPrint('flashSale error: $e');
-        flashSaleProducts.clear();
-      }
+      // try {
+      //   final flashSaleData = await _productService.getFlashSaleProducts();
+      //   if (flashSaleData.isNotEmpty) {
+      //     flashSaleEndTime.value = flashSaleData['endDate'] as DateTime?;
+      //     flashSaleName.value = flashSaleData['name'] as String? ?? '';
+      //     final list = (flashSaleData['products'] as List?) ?? const [];
+      //     flashSaleProducts.assignAll(
+      //       list.map<Map<String, dynamic>>((e) => Map<String, dynamic>.from(e)),
+      //     );
+      //   } else {
+      //     flashSaleProducts.clear();
+      //   }
+      // } catch (e) {
+      //   debugPrint('flashSale error: $e');
+      //   flashSaleProducts.clear();
+      // }
 
       // 2) Featured categories
       List<Category> categories = [];

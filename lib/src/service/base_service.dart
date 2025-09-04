@@ -161,11 +161,15 @@ class BaseService {
     return _handleResponse(response);
   }
 
-  Future<dynamic> delete(String endpoint, Map<String, dynamic> body) async {
+  Future<dynamic> delete(String endpoint, [Map<String, dynamic>? body]) async {
     final headers = await _getHeaders();
     final uri = Uri.parse('$baseUrl$endpoint');
     final response = await _withRetry(
-      () => _client.delete(uri, headers: headers, body: json.encode(body)),
+      () => _client.delete(
+        uri,
+        headers: headers,
+        body: body == null ? null : json.encode(body),
+      ),
     );
     return _handleResponse(response);
   }

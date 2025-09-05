@@ -1,59 +1,294 @@
-import 'dart:convert';
-import 'package:martfury/src/service/base_service.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:martfury/core/app_config.dart';
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'base_service.dart';
+import 'endpoints.dart';
 
 class CartService extends BaseService {
-  static const String _cartIdKey = 'cart_id';
-  static const String _cartProductsKey = 'cart_products';
-  static const String _lastApiUrlKey = 'last_api_url';
+  // ======== Local badge storage (keep your existing behavior) ========
+  static const String _kCartProductsKey = 'cart_products';
+  static const String _kCartIdKey = 'cart_id';
 
   static final StreamController<int> _cartCountController =
       StreamController<int>.broadcast();
   static Stream<int> get cartCountStream => _cartCountController.stream;
 
-  static Future<String?> getCartId() async {
+  // ======== Small local helpers ========
+  Future<void> _writeCachedCartId(int id) async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_cartIdKey);
+    await prefs.setInt(_kCartIdKey, id);
   }
 
-  static Future<void> saveCartId(String cartId) async {
-    if (cartId.isEmpty) {
-      return;
+  Future<void> _clearCachedCartId() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kCartIdKey);
+  }
+
+  // ======== Server getters used by multiple places ========
+  /// GET /api/carts/getMyCart  ->  { data: { id, total, cartItemsList:[...] }, returnStatus:true }
+  Future<Map<String, dynamic>?> _getMyCartRaw() async {
+    final res = await get(ApiPaths.getMyCart);
+    if (kDebugMode) debugPrint('[Cart] getMyCart <- $res');
+
+    if (res is Map && res['data'] is Map) {
+      final data = Map<String, dynamic>.from(res['data']);
+      final id = data['id'];
+      if (id is int && id > 0) {
+        await _writeCachedCartId(id);
+      } else if (id is String) {
+        final parsed = int.tryParse(id);
+        if (parsed != null && parsed > 0) await _writeCachedCartId(parsed);
+      }
+      return data;
     }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_cartIdKey, cartId);
+    if (res is Map && res['id'] != null) {
+      final data = Map<String, dynamic>.from(res);
+      final id = data['id'];
+      if (id is int && id > 0) await _writeCachedCartId(id);
+      return data;
+    }
+    return null;
   }
 
-  static Future<void> clearCartId() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_cartIdKey);
+  /// Public: light summary for totals/badges
+  Future<Map<String, dynamic>?> getMyCartSummary() => _getMyCartRaw();
+
+  /// Public: items array ready for UI
+  Future<List<Map<String, dynamic>>> getMyCartItemsForUi() async {
+    final cart = await _getMyCartRaw();
+    final raw = (cart?['cartItemsList'] as List?) ?? const [];
+    return raw
+        .map<Map<String, dynamic>>((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
   }
 
-  // Get list of product IDs in cart
+  /// Badge sync with server (use after add/remove/update)
+  Future<void> syncBadgeWithServer() async {
+    try {
+      final cart = await _getMyCartRaw();
+      final items = (cart?['cartItemsList'] as List?) ?? const [];
+      _cartCountController.add(items.length);
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  // ======== ADD / SET QUANTITY (EXACT) / REMOVE ========
+
+  /// Website flow: POST /api/carts with { productsId, quantity } (backend computes totals)
+  /// This **adds** the given quantity to the current cart (delta add).
+  Future<Map<String, dynamic>> addToCart({
+    required int productId,
+    required int quantity,
+  }) async {
+    final int qty =
+        quantity == 0 ? 1 : quantity; // guard: backend doesn’t like 0
+
+    Future<Map<String, dynamic>> _post() async {
+      final payload = <String, dynamic>{
+        'productsId': productId,
+        'quantity': qty,
+      };
+      if (kDebugMode) debugPrint('[Cart] addToCart -> $payload');
+      final res = await post(ApiPaths.carts, payload);
+      if (kDebugMode) debugPrint('[Cart] addToCart <- $res');
+      return Map<String, dynamic>.from(res is Map ? res : {});
+    }
+
+    try {
+      var res = await _post();
+
+      final msg =
+          (res['data'] ?? res['message'] ?? res['error'])?.toString() ?? '';
+
+      // Handle flaky states we saw previously
+      final shouldRetry =
+          res['returnStatus'] != true &&
+          (msg.toLowerCase().contains('cart not found') ||
+              msg.toLowerCase().contains("unknown column 'nan'") ||
+              msg.toLowerCase().contains('nan in'));
+      if (shouldRetry) {
+        if (kDebugMode) {
+          debugPrint('[Cart] retrying addToCart after clearing stale cart id…');
+        }
+        await _clearCachedCartId();
+        res = await _post();
+      }
+
+      if (res['returnStatus'] == true) {
+        await addProductToCart(productId.toString()); // keep local badge
+        await syncBadgeWithServer(); // reflect real count
+        return res;
+      }
+
+      throw Exception(msg.isNotEmpty ? msg : 'Failed to add item to cart');
+    } catch (e) {
+      if (kDebugMode) debugPrint('[Cart] ERROR addToCart: $e');
+      throw Exception('Failed to add item to cart: $e');
+    }
+  }
+
+  /// Set exact quantity for a cart row by using **delta math** against the API
+  /// which only supports additive POST /api/carts.
+  /// - If newQty > currentQty: POST /api/carts with (new - current)
+  /// - If newQty < currentQty: try POST /api/carts with negative delta
+  ///   If that fails, fallback: DELETE the row then re-ADD with newQty.
+  Future<void> setCartItemQuantityExact({
+    required int cartItemId, // the row id in cartItemsList
+    required int productId, // the product id in that row
+    required int currentQty, // current quantity shown in UI
+    required int newQty, // desired quantity
+  }) async {
+    if (newQty < 0) newQty = 0;
+    if (newQty == currentQty) return;
+
+    try {
+      if (newQty == 0) {
+        await removeCartItem(cartItemId);
+        await syncBadgeWithServer();
+        return;
+      }
+
+      if (newQty > currentQty) {
+        final delta = newQty - currentQty;
+        await addToCart(productId: productId, quantity: delta);
+        await syncBadgeWithServer();
+        return;
+      }
+
+      // Decrease: try negative delta first
+      final delta = newQty - currentQty; // negative
+      try {
+        await addToCart(productId: productId, quantity: delta);
+        await syncBadgeWithServer();
+        return;
+      } catch (_) {
+        // Some servers don't accept negative deltas. Fallback:
+        await removeCartItem(cartItemId);
+        if (newQty > 0) {
+          await addToCart(productId: productId, quantity: newQty);
+        }
+        await syncBadgeWithServer();
+      }
+    } catch (e) {
+      throw Exception('Failed to set quantity: $e');
+    }
+  }
+
+  /// Legacy signature for callers that still try PUT /api/cartItems/{id}.
+  /// If PUT isn't supported (404/Not Found), we fallback to exact setter above.
+  Future<Map<String, dynamic>> updateCartItem({
+    required int cartItemId,
+    required int quantity, // desired new quantity
+    int? productIdForFallback, // must be provided for fallback
+    int? currentQtyForFallback, // must be provided for fallback
+  }) async {
+    try {
+      final payload = <String, dynamic>{'quantity': quantity};
+      if (kDebugMode) debugPrint('[Cart] updateCartItem -> $payload');
+
+      try {
+        final res = await put('${ApiPaths.cartItems}/$cartItemId', payload);
+        if (kDebugMode) debugPrint('[Cart] updateCartItem <- $res');
+        await syncBadgeWithServer();
+        return Map<String, dynamic>.from(res is Map ? res : {});
+      } catch (e) {
+        final msg = e.toString().toLowerCase();
+        final notFound = msg.contains('not found') || msg.contains('404');
+
+        if (notFound &&
+            productIdForFallback != null &&
+            currentQtyForFallback != null) {
+          await setCartItemQuantityExact(
+            cartItemId: cartItemId,
+            productId: productIdForFallback,
+            currentQty: currentQtyForFallback,
+            newQty: quantity,
+          );
+          await syncBadgeWithServer();
+          return {'returnStatus': true};
+        }
+        rethrow;
+      }
+    } catch (e) {
+      if (kDebugMode) debugPrint('[Cart] ERROR updateCartItem: $e');
+      throw Exception('Failed to update cart item: $e');
+    }
+  }
+
+  Future<void> removeCartItem(int cartItemId) async {
+    try {
+      await delete(
+        '${ApiPaths.cartItems}/$cartItemId',
+      ).timeout(const Duration(seconds: 8));
+      await syncBadgeWithServer();
+    } on TimeoutException {
+      // Verify if actually removed
+      final items = await getMyCartItemsForUi();
+      final stillThere = items.any((e) => e['id'].toString() == '$cartItemId');
+      if (!stillThere) {
+        await syncBadgeWithServer();
+        return;
+      }
+      throw Exception('Request timed out and item still exists');
+    } catch (e) {
+      throw Exception('Failed to remove item from cart: $e');
+    }
+  }
+
+  // ======== Listing helpers used by the cart screen ========
+  Future<List<dynamic>> getCartItems() async {
+    try {
+      final items = await getMyCartItemsForUi();
+      if (kDebugMode) {
+        debugPrint('[Cart] getCartItems <- {data: $items, returnStatus: true}');
+      }
+      return items;
+    } catch (e) {
+      throw Exception('Failed to get cart items: $e');
+    }
+  }
+
+  double calculateTotal(List<dynamic> cartItems) {
+    double total = 0;
+    for (final item in cartItems) {
+      if (item is Map && item['total'] != null) {
+        total += double.tryParse(item['total'].toString()) ?? 0.0;
+      }
+    }
+    return total;
+  }
+
+  int calculateItemCount(List<dynamic> cartItems) => cartItems.length;
+
+  // ======== Local (static) – keep your existing UI badge calls ========
   static Future<List<String>> getCartProducts() async {
     final prefs = await SharedPreferences.getInstance();
-    final productsJson = prefs.getString(_cartProductsKey);
-
+    final productsJson = prefs.getString(_kCartProductsKey);
     if (productsJson == null) return [];
-
     try {
       final List<dynamic> products = jsonDecode(productsJson);
       return products.map((e) => e.toString()).toList();
-    } catch (e) {
+    } catch (_) {
       return [];
     }
   }
 
-  // Save list of product IDs to localStorage
   static Future<void> _saveCartProducts(List<String> products) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_cartProductsKey, jsonEncode(products));
+    await prefs.setString(_kCartProductsKey, jsonEncode(products));
     _cartCountController.add(products.length);
   }
 
-  // Add product ID to cart if not exists
+  static Future<int> getCartCount() async {
+    final products = await getCartProducts();
+    _cartCountController.add(products.length);
+    return products.length;
+  }
+
   static Future<void> addProductToCart(String productId) async {
     final products = await getCartProducts();
     if (!products.contains(productId)) {
@@ -62,201 +297,21 @@ class CartService extends BaseService {
     }
   }
 
-  // Remove product ID from cart
   static Future<void> removeProductFromCart(String productId) async {
     final products = await getCartProducts();
     products.remove(productId);
     await _saveCartProducts(products);
   }
 
-  // Get number of unique products in cart
-  static Future<int> getCartCount() async {
-    final products = await getCartProducts();
-    return products.length;
-  }
-
-  // Clear all products from cart
   static Future<void> clearCartProducts() async {
     await _saveCartProducts([]);
   }
 
-  // Check if API URL has changed and clear cart if needed
-  static Future<void> checkAndClearCartOnApiChange() async {
-    final prefs = await SharedPreferences.getInstance();
-    final lastApiUrl = prefs.getString(_lastApiUrlKey);
-    final currentApiUrl = AppConfig.apiBaseUrl;
-    
-    if (lastApiUrl != null && lastApiUrl != currentApiUrl) {
-      await clearCartId();
-      await clearCartProducts();
-    }
-    
-    await prefs.setString(_lastApiUrlKey, currentApiUrl);
-  }
-
-  // Clear all cart data
+  /// Call this on sign-out or after 401s.
   static Future<void> clearAllCartData() async {
-    await clearCartId();
     await clearCartProducts();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kCartIdKey);
     _cartCountController.add(0);
-  }
-
-  Future<Map<String, dynamic>> getCartDetail(String cartId) async {
-    try {
-      final response = await get('/api/v1/ecommerce/cart/$cartId');
-
-      return response;
-    } catch (e) {
-      if (e.toString().contains('Not Found') || e.toString().contains('404')) {
-        await clearCartId();
-        await clearCartProducts();
-        throw Exception('Cart not found. Cart has been cleared.');
-      }
-      throw Exception('Failed to get cart details: $e');
-    }
-  }
-
-  Future<Map<String, dynamic>> createCartItem({
-    required String productId,
-    required int quantity,
-    bool skipCartCount = false,
-  }) async {
-    try {
-      String? existingCartId = await getCartId();
-      if (existingCartId != null) {
-        return await addItemToExistingCart(
-          cartId: existingCartId,
-          productId: productId,
-          quantity: quantity,
-          skipCartCount: skipCartCount,
-        );
-      } else {
-        return await _createNewCartWithItem(
-          productId: productId,
-          quantity: quantity,
-          skipCartCount: skipCartCount,
-        );
-      }
-    } catch (e) {
-      throw Exception('Failed to create cart item: $e');
-    }
-  }
-
-  Future<Map<String, dynamic>> _createNewCartWithItem({
-    required String productId,
-    required int quantity,
-    bool skipCartCount = false,
-  }) async {
-    final response = await post('/api/v1/ecommerce/cart', {
-      'product_id': productId,
-      'qty': quantity,
-    });
-
-    final data = response;
-
-    if (!skipCartCount) {
-      String? cartId;
-      
-      if (data['id'] != null) {
-        cartId = data['id'].toString();
-      } else if (data['cart_id'] != null) {
-        cartId = data['cart_id'].toString();
-      } else if (data['data'] != null && data['data']['id'] != null) {
-        cartId = data['data']['id'].toString();
-      }
-      
-      if (cartId != null && cartId.isNotEmpty) {
-        await saveCartId(cartId);
-      }
-      
-      await addProductToCart(productId);
-    }
-    return data;
-  }
-
-  Future<Map<String, dynamic>> addItemToExistingCart({
-    required String cartId,
-    required String productId,
-    required int quantity,
-    bool skipCartCount = false,
-  }) async {
-    final response = await post('/api/v1/ecommerce/cart/$cartId', {
-      'product_id': productId,
-      'qty': quantity,
-    });
-
-    final data = response;
-    
-    if (!skipCartCount) {
-      await addProductToCart(productId);
-    }
-    return data;
-  }
-
-  Future<void> removeCartItem({
-    required String cartItemId,
-    required String productId,
-  }) async {
-    try {
-      await delete('/api/v1/ecommerce/cart/$cartItemId', {
-        'product_id': productId,
-      });
-
-      await removeProductFromCart(productId);
-    } catch (e) {
-      throw 'Failed to remove item from cart: ${e.toString()}';
-    }
-  }
-
-  Future<Map<String, dynamic>> updateCartItem({
-    required String cartItemId,
-    required String productId,
-    required int quantity,
-  }) async {
-    try {
-      final response = await put('/api/v1/ecommerce/cart/$cartItemId', {
-        'product_id': productId,
-        'qty': quantity,
-      });
-
-      final data = response;
-
-      await addProductToCart(productId);
-      return data;
-    } catch (e) {
-      throw e.toString();
-    }
-  }
-
-  Future<Map<String, dynamic>> applyCoupon({
-    required String couponCode,
-    required String cartId,
-  }) async {
-    try {
-      final response = await post('/api/v1/ecommerce/coupon/apply', {
-        'coupon_code': couponCode,
-        'cart_id': cartId,
-      });
-
-      final data = response;
-
-      return data;
-    } catch (e) {
-      throw Exception('Failed to apply coupon: $e');
-    }
-  }
-
-  Future<Map<String, dynamic>> removeCoupon({required String cartId}) async {
-    try {
-      final response = await post('/api/v1/ecommerce/coupon/remove', {
-        'cart_id': cartId,
-      });
-
-      final data = response;
-
-      return data;
-    } catch (e) {
-      throw Exception('Failed to remove coupon: $e');
-    }
   }
 }

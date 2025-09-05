@@ -49,9 +49,10 @@ void main() async {
   await EasyLocalization.ensureInitialized();
 
   await Future.wait([
-    CartService.checkAndClearCartOnApiChange(),
+    // CartService.checkAndClearCartOnApiChange(),
     CompareService.checkAndClearCompareOnApiChange(),
     WishlistService.checkAndClearWishlistOnApiChange(),
+    CartService.clearAllCartData(),
   ]);
 
   // Initialize FCM push notifications only if Firebase is available

@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:martfury/src/service/compare_service.dart';
+import 'package:flutter/material.dart';
 import 'package:martfury/src/service/cart_service.dart';
-import 'package:martfury/src/theme/app_fonts.dart';
+import 'package:martfury/src/service/compare_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
+import 'package:martfury/src/theme/app_fonts.dart';
 
 class CompareScreen extends StatefulWidget {
   const CompareScreen({super.key});
@@ -642,8 +642,8 @@ class _CompareScreenState extends State<CompareScreen> {
                                       final scaffoldMessenger =
                                           ScaffoldMessenger.of(context);
                                       try {
-                                        await CartService().createCartItem(
-                                          productId: product['id'].toString(),
+                                        await CartService().addToCart(
+                                          productId: product['id'],
                                           quantity: 1,
                                         );
                                         if (mounted) {

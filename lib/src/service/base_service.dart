@@ -5,7 +5,6 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:martfury/core/app_config.dart';
 import 'package:martfury/src/service/currency_service.dart';
-import 'package:martfury/src/service/http_client_factory.dart';
 import 'package:martfury/src/service/language_service.dart';
 import 'package:martfury/src/service/token_service.dart';
 import 'package:martfury/src/view/screen/maintenance_screen.dart';
@@ -13,10 +12,12 @@ import 'package:martfury/src/view/screen/server_error_screen.dart';
 import 'package:martfury/src/view/screen/start_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'HttpClientFactory.dart';
+
 class BaseService {
   static String get baseUrl => AppConfig.apiBaseUrl;
 
-  final http.Client _client = HttpClientFactory.create();
+  static final http.Client _client = HttpClientFactory.shared;
 
   Future<Map<String, String>> _getHeaders({bool includeAuth = true}) async {
     final prefs = await SharedPreferences.getInstance();

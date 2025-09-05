@@ -1,13 +1,13 @@
-import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:martfury/src/theme/app_fonts.dart';
-import 'package:martfury/src/theme/app_colors.dart';
-import 'package:martfury/src/view/screen/cart_screen.dart';
-import 'package:webview_flutter/webview_flutter.dart';
-import 'package:martfury/src/service/token_service.dart';
+import 'package:flutter/material.dart';
 import 'package:martfury/core/app_config.dart';
 import 'package:martfury/src/service/cart_service.dart';
+import 'package:martfury/src/service/token_service.dart';
+import 'package:martfury/src/theme/app_colors.dart';
+import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/utils/robust_webview.dart';
+import 'package:martfury/src/view/screen/cart_screen.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 class CheckoutScreen extends StatefulWidget {
   final String cartId;
@@ -31,7 +31,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   void _handleCheckoutComplete() async {
     // Clear cart data since checkout is complete
-    await CartService.clearCartId();
+    await CartService.clearAllCartData();
     await CartService.clearCartProducts();
 
     if (mounted) {
@@ -42,7 +42,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   void _handleContinueShopping() async {
     // Clear cart data since checkout is complete
-    await CartService.clearCartId();
+    await CartService.clearCartProducts();
     await CartService.clearCartProducts();
 
     if (mounted) {
@@ -99,10 +99,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final token = await TokenService.getToken();
     if (!mounted) return;
 
-    final url = '${AppConfig.apiBaseUrl}/api/v1/ecommerce/checkout/cart/${widget.cartId}';
+    final url =
+        '${AppConfig.apiBaseUrl}/api/v1/ecommerce/checkout/cart/${widget.cartId}';
     final headers = <String, String>{
       'X-API-KEY': AppConfig.apiKey,
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+      'Accept':
+          'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
       'Accept-Language': 'en-US,en;q=0.5',
       'Accept-Encoding': 'gzip, deflate',
       'Connection': 'keep-alive',
@@ -164,72 +166,80 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           ),
         ],
       ),
-      body: _checkoutUrl != null && _headers != null && !_shouldRefresh
-          ? RobustWebView(
-              key: ValueKey(_checkoutUrl! + DateTime.now().millisecondsSinceEpoch.toString()),
-              url: _checkoutUrl!,
-              headers: _headers!,
-              onWebResourceError: (error) {
-                // Handle 503 errors specifically
-                if (error.description.contains('503') ||
-                    error.description.contains('Service Unavailable')) {
-                  _handle503Error();
-                }
-              },
-              onHttpError: (error) {
-                // Handle HTTP 503 errors
-                if (error.response?.statusCode == 503) {
-                  _handle503Error();
-                }
-              },
-              onNavigationRequest: (NavigationRequest request) {
-                // Check if URL matches base URL or thank you page
-                if (request.url == AppConfig.apiBaseUrl ||
-                    request.url == '${AppConfig.apiBaseUrl}/' ||
-                    request.url.startsWith(
-                      '${AppConfig.apiBaseUrl}/thank-you',
-                    )) {
-                  _handleCheckoutComplete();
-                  return NavigationDecision.prevent;
-                }
+      body:
+          _checkoutUrl != null && _headers != null && !_shouldRefresh
+              ? RobustWebView(
+                key: ValueKey(
+                  _checkoutUrl! +
+                      DateTime.now().millisecondsSinceEpoch.toString(),
+                ),
+                url: _checkoutUrl!,
+                headers: _headers!,
+                onWebResourceError: (error) {
+                  // Handle 503 errors specifically
+                  if (error.description.contains('503') ||
+                      error.description.contains('Service Unavailable')) {
+                    _handle503Error();
+                  }
+                },
+                onHttpError: (error) {
+                  // Handle HTTP 503 errors
+                  if (error.response?.statusCode == 503) {
+                    _handle503Error();
+                  }
+                },
+                onNavigationRequest: (NavigationRequest request) {
+                  // Check if URL matches base URL or thank you page
+                  if (request.url == AppConfig.apiBaseUrl ||
+                      request.url == '${AppConfig.apiBaseUrl}/' ||
+                      request.url.startsWith(
+                        '${AppConfig.apiBaseUrl}/thank-you',
+                      )) {
+                    _handleCheckoutComplete();
+                    return NavigationDecision.prevent;
+                  }
 
-                // Check if URL is cart page and redirect to cart screen
-                if (request.url.startsWith('${AppConfig.apiBaseUrl}/cart')) {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (context) => const CartScreen()),
-                  );
-                  return NavigationDecision.prevent;
-                }
+                  // Check if URL is cart page and redirect to cart screen
+                  if (request.url.startsWith('${AppConfig.apiBaseUrl}/cart')) {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const CartScreen(),
+                      ),
+                    );
+                    return NavigationDecision.prevent;
+                  }
 
-                // Handle continue shopping or home page navigation
-                if (_isContinueShoppingUrl(request.url)) {
-                  _handleContinueShopping();
-                  return NavigationDecision.prevent;
-                }
+                  // Handle continue shopping or home page navigation
+                  if (_isContinueShoppingUrl(request.url)) {
+                    _handleContinueShopping();
+                    return NavigationDecision.prevent;
+                  }
 
-                // Handle external URLs that might cause 503 errors
-                if (!request.url.startsWith(AppConfig.apiBaseUrl)) {
-                  // External URL - handle gracefully
-                  _handleExternalNavigation(request.url);
-                  return NavigationDecision.prevent;
-                }
+                  // Handle external URLs that might cause 503 errors
+                  if (!request.url.startsWith(AppConfig.apiBaseUrl)) {
+                    // External URL - handle gracefully
+                    _handleExternalNavigation(request.url);
+                    return NavigationDecision.prevent;
+                  }
 
-                return NavigationDecision.navigate;
-              },
-            )
-          : const Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  CircularProgressIndicator(
-                    valueColor: AlwaysStoppedAnimation<Color>(AppColors.primary),
-                  ),
-                  SizedBox(height: 16),
-                  Text('Preparing checkout...'),
-                ],
+                  return NavigationDecision.navigate;
+                },
+              )
+              : const Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    CircularProgressIndicator(
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        AppColors.primary,
+                      ),
+                    ),
+                    SizedBox(height: 16),
+                    Text('Preparing checkout...'),
+                  ],
+                ),
               ),
-            ),
     );
   }
 

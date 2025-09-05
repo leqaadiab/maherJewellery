@@ -22,6 +22,7 @@ class ApiPaths {
   static const String findOneUser = '/api/users/findOne';
   static String userById(int id) => '/api/users/$id';
 
+  // Categories
   static const String categoriesTree = '/api/categores/getTree';
 
   // Products
@@ -33,12 +34,20 @@ class ApiPaths {
   // Search with pagination (POST with query ?limit=&page=)
   static const String productsSearch = '/api/products/search';
 
-  // Reviews / comments on your backend
+  // Reviews / comments
   static String commentsByProduct(int productId) =>
       '/api/products/getComments/$productId'; // GET
   static const String addComment = '/api/products/addComment';
+
+  // Wishlist
   static const String wishlist = '/api/wishlist';
   static String wishlistById(int id) => '/api/wishlist/$id';
   static const String wishlistSearch = '/api/wishlist/search';
   static const String wishlistFindOne = '/api/wishlist/findOne';
+
+  // ===== Cart (NEW) =====
+  static const String cartItems = '/api/cartItems'; // GET, POST
+  static String cartItemById(int id) => '/api/cartItems/$id'; // DELETE
+  static const String carts = '/api/carts';
+  static const String getMyCart = '/api/carts/getMyCart';
 }

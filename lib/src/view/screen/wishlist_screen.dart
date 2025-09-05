@@ -39,6 +39,44 @@ class WishlistScreenState extends State<WishlistScreen> {
     }
   }
 
+  // At the top of your Wishlist state:
+  final Set<String> _addingNow = <String>{};
+  bool _isAdding(String pid) => _addingNow.contains(pid);
+
+  Future<void> _addToCart(String productId) async {
+    // Guard: valid id and not already adding
+    final id = int.tryParse(productId.trim());
+    if (id == null || id <= 0) {
+      _showSnackBar(
+        'wishlist.failed_to_add_item_to_cart'.tr(),
+        AppColors.error,
+      );
+      return;
+    }
+    if (_isAdding(productId)) return;
+
+    setState(() => _addingNow.add(productId));
+
+    try {
+      await _cartService.addToCart(productId: id, quantity: 1);
+      await _cartService
+          .syncBadgeWithServer(); // 👈 refresh badge count from server
+
+      if (mounted) {
+        _showSnackBar('wishlist.item_added_to_cart'.tr(), AppColors.success);
+      }
+    } catch (e) {
+      if (mounted) {
+        _showSnackBar(
+          'wishlist.failed_to_add_item_to_cart'.tr(),
+          AppColors.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _addingNow.remove(productId));
+    }
+  }
+
   // ==================== API Operations ====================
   Future<void> _loadWishlist() async {
     setState(() => _isLoading = true);
@@ -86,20 +124,6 @@ class WishlistScreenState extends State<WishlistScreen> {
       }
     } catch (e) {
       _showSnackBar('wishlist.failed_to_remove_item'.tr(), AppColors.error);
-    }
-  }
-
-  Future<void> _addToCart(String productId) async {
-    if (productId.isEmpty) return;
-
-    try {
-      await _cartService.createCartItem(productId: productId, quantity: 1);
-      _showSnackBar('wishlist.item_added_to_cart'.tr(), AppColors.success);
-    } catch (e) {
-      _showSnackBar(
-        'wishlist.failed_to_add_item_to_cart'.tr(),
-        AppColors.error,
-      );
     }
   }
 

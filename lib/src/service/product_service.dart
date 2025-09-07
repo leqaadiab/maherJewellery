@@ -1,21 +1,102 @@
 // lib/src/service/product_service.dart
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
-import 'package:http_parser/http_parser.dart';
 import 'package:martfury/core/app_config.dart';
 import 'package:martfury/src/model/product.dart';
 import 'package:martfury/src/service/base_service.dart';
 import 'package:martfury/src/service/token_service.dart';
+import 'package:martfury/src/service/user_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cart_service.dart';
 import 'endpoints.dart';
 
 class ProductService extends BaseService {
+  final UserService _userService = UserService();
   static const String _recentlyViewedKey = 'recently_viewed_products';
   static const int _maxRecentlyViewed = 20;
+  Map<String, dynamic> _mapCommentToReviewJson(
+    Map<String, dynamic> item, {
+    String? fallbackUserName, // optional: pass current user's name if you want
+  }) {
+    // Try all common locations for the user object
+    final dynamic uRaw = item['userId'] ?? item['user'] ?? item['user_id'];
+    final Map<String, dynamic>? user =
+        (uRaw is Map) ? Map<String, dynamic>.from(uRaw) : null;
+
+    String _s(dynamic v) => v?.toString() ?? '';
+
+    // Pick the best available display name
+    String _pickUserName() {
+      if (user != null) {
+        // Try most specific keys first
+        final direct = _s(
+          user['fullName'] ??
+              user['full_name'] ??
+              user['userName'] ??
+              user['username'] ??
+              user['name'],
+        );
+        if (direct.isNotEmpty) return direct;
+
+        // Fallback to first + last name
+        final first = _s(user['firstName'] ?? user['first_name']);
+        final last = _s(user['lastName'] ?? user['last_name']);
+        final both = ('$first $last').trim();
+        if (both.isNotEmpty) return both;
+      }
+
+      // Some backends might send it at root level
+      final root = _s(item['userName'] ?? item['username'] ?? item['name']);
+      if (root.isNotEmpty) return root;
+
+      // Final optional fallback (eg. pass current signed-in user's name)
+      if (fallbackUserName != null && fallbackUserName.trim().isNotEmpty) {
+        return fallbackUserName.trim();
+      }
+
+      return ''; // let UI decide to show 'Guest' if empty
+    }
+
+    // dates & rating from multiple key styles
+    final dynamic created =
+        item['createdAt'] ?? item['created_at'] ?? item['updatedAt'];
+    final int star = () {
+      final v = item['rating'] ?? item['star'];
+      if (v is num) return v.toInt();
+      return int.tryParse(_s(v)) ?? 0;
+    }();
+
+    // Optional images normalization (safe default = empty)
+    List<Map<String, dynamic>> _normalizeImages(dynamic imgs) {
+      if (imgs is List) {
+        return imgs
+            .whereType<Map>()
+            .map(
+              (m) => {
+                'thumbnail': _s(m['thumbnail'] ?? m['thumb'] ?? m['small']),
+                'full_url': _s(m['full_url'] ?? m['url'] ?? m['origin']),
+              },
+            )
+            .toList();
+      }
+      return const [];
+    }
+
+    return {
+      'id': item['id'],
+      'star': star,
+      'comment': _s(item['comment'] ?? item['content'] ?? item['text']),
+      'created_at': _toIsoUtc(created),
+      'created_at_tz': _toIsoLocal(created),
+      'ordered_at': null,
+      'ordered_at_tz': null,
+      'user_name': _pickUserName(),
+      'user_avatar': _s(user?['avatar'] ?? user?['photo'] ?? user?['image']),
+      'images': _normalizeImages(item['images']),
+    };
+  }
 
   // -------------------- Utils --------------------
   String _toAbsolute(String? pathOrUrl) {
@@ -28,6 +109,31 @@ class ProductService extends BaseService {
         pathOrUrl.startsWith('/') ? pathOrUrl.substring(1) : pathOrUrl;
     // AppConfig.filesBaseUrl لازم يكون زي: https://maherjewellery.com.sa:4000/uploads
     return '${AppConfig.filesBaseUrl}/$cleaned';
+  }
+
+  // ------------ time helpers ------------
+  String _toIsoUtc(dynamic v) {
+    // accepts DateTime/String/null and returns ISO-8601 string in UTC
+    if (v == null) return '';
+    if (v is DateTime) return v.toUtc().toIso8601String();
+    final s = v.toString();
+    try {
+      return DateTime.parse(s).toUtc().toIso8601String();
+    } catch (_) {
+      return s; // fallback to raw string if parse fails
+    }
+  }
+
+  String _toIsoLocal(dynamic v) {
+    // same input, but converted to device local tz
+    if (v == null) return '';
+    if (v is DateTime) return v.toLocal().toIso8601String();
+    final s = v.toString();
+    try {
+      return DateTime.parse(s).toLocal().toIso8601String();
+    } catch (_) {
+      return s;
+    }
   }
 
   List<String> _normalizeImages(dynamic imagesField, {String? fallbackImage}) {
@@ -326,76 +432,234 @@ class ProductService extends BaseService {
     }
   }
 
-  // -------------------- Reviews --------------------
-  Future<Map<String, dynamic>> getProductReviews(String slug) async {
+  Future<Map<String, dynamic>> getProductReviewsByProductId(
+    int productId,
+  ) async {
     try {
-      final response = await get('/api/v1/ecommerce/products/$slug/reviews');
-      return response['data'];
+      final endpoint = ApiPaths.productComments(productId);
+      debugPrint('Calling reviews endpoint: $endpoint');
+
+      final res = await get(endpoint);
+      debugPrint('Raw reviews response: ${res.toString()}');
+
+      // Handle different response formats
+      List<dynamic> reviewsList = [];
+
+      if (res is List) {
+        reviewsList = res;
+      } else if (res is Map<String, dynamic>) {
+        if (res['data'] is List) {
+          reviewsList = res['data'];
+        } else if (res['reviews'] is List) {
+          reviewsList = res['reviews'];
+        }
+      }
+
+      // Get current user info properly
+      final currentUserInfo = await _userService.getCurrentUserInfo();
+      final currentUserName = currentUserInfo['fullName']?.toString() ?? '';
+      final currentUserId = currentUserInfo['id'] as int?;
+
+      debugPrint('Current user info: $currentUserInfo');
+
+      // Process each review
+      final List<Map<String, dynamic>> normalizedReviews = [];
+
+      for (final review in reviewsList) {
+        if (review is! Map<String, dynamic>) continue;
+
+        final Map<String, dynamic> reviewData = Map<String, dynamic>.from(
+          review,
+        );
+
+        // If userId is null, try to enrich with user info
+        if (reviewData['userId'] == null && currentUserName.isNotEmpty) {
+          reviewData['_user_name_fallback'] = currentUserName;
+          debugPrint('Added fallback user name: $currentUserName');
+        }
+
+        normalizedReviews.add(reviewData);
+      }
+
+      return {
+        'reviews': normalizedReviews,
+        'has_reviewed': normalizedReviews.isNotEmpty,
+      };
     } catch (e) {
-      throw Exception('Failed to load product reviews: $e');
+      debugPrint('Error fetching reviews: $e');
+      return {'reviews': [], 'has_reviewed': false};
     }
   }
 
-  Future<Map<String, dynamic>> submitProductReview({
+  // NEW METHOD: Get user name from cart response
+  Future<String> _getCurrentUserNameFromCart() async {
+    try {
+      // Use your cart service to get user info
+      final cartService = CartService();
+      final cartSummary = await cartService.getMyCartSummary();
+
+      if (cartSummary != null) {
+        // Extract user info from cart response
+        final usersId = cartSummary['usersId'];
+        if (usersId is Map<String, dynamic>) {
+          final userName = (usersId['fullName'] ?? '').toString().trim();
+          if (userName.isNotEmpty) {
+            debugPrint('Found user name in cart: $userName');
+            return userName;
+          }
+        }
+      }
+
+      // Fallback to TokenService if cart doesn't have user info
+      final tokenUserName = await TokenService.getUserFullName();
+      return tokenUserName ?? '';
+    } catch (e) {
+      debugPrint('Error getting user name from cart: $e');
+      final tokenUserName = await TokenService.getUserFullName();
+      return tokenUserName ?? '';
+    }
+  }
+
+  Future<Map<String, dynamic>> submitProductComment({
     required int productId,
     required int rating,
     required String comment,
-    List<File>? images,
   }) async {
     try {
-      if (images != null && images.isNotEmpty) {
-        return await _submitReviewWithImages(
-          productId: productId,
-          rating: rating,
-          comment: comment,
-          images: images,
+      // Get current user info before submitting
+      final currentUserInfo = await _userService.getCurrentUserInfo();
+      final currentUserId = currentUserInfo['id'] as int?;
+      final currentUserName = currentUserInfo['fullName']?.toString() ?? '';
+
+      final res = await post(ApiPaths.addComment, {
+        'productId': productId,
+        'rating': rating,
+        'comment': comment,
+      });
+
+      // Store the review locally with user info for future reference
+      if (currentUserId != null && res['id'] != null) {
+        await _storeUserReviewRelationship(
+          res['id'] as int,
+          currentUserId,
+          currentUserName,
         );
-      } else {
-        final response = await post('/api/v1/ecommerce/reviews', {
-          'product_id': productId,
-          'star': rating,
-          'comment': comment,
-        });
-        return response;
       }
+
+      // Create a normalized review response for immediate UI update
+      final normalizedReview = {
+        'id': res['id'],
+        'star': rating,
+        'comment': comment,
+        'created_at': res['createdAt'] ?? DateTime.now().toIso8601String(),
+        'created_at_tz': res['createdAt'] ?? DateTime.now().toIso8601String(),
+        'user_name': currentUserName,
+        'user_avatar': '',
+        'images': [],
+      };
+
+      return {
+        'raw': res,
+        'normalized': normalizedReview, // Add normalized review
+        'userName': currentUserName,
+      };
     } catch (e) {
+      debugPrint('Error submitting review: $e');
       rethrow;
     }
   }
 
-  Future<Map<String, dynamic>> _submitReviewWithImages({
-    required int productId,
-    required int rating,
-    required String comment,
-    required List<File> images,
-  }) async {
-    final request = http.MultipartRequest(
-      'POST',
-      Uri.parse('${AppConfig.apiBaseUrl}/api/v1/ecommerce/reviews'),
-    );
-    final token = await TokenService.getToken();
-    if (token != null) {
-      request.headers['Authorization'] = 'Bearer $token';
-    }
-    request.fields['product_id'] = productId.toString();
-    request.fields['star'] = rating.toString();
-    request.fields['comment'] = comment;
-    for (final file in images) {
-      request.files.add(
-        await http.MultipartFile.fromPath(
-          'images[]',
-          file.path,
-          contentType: MediaType('image', 'jpeg'),
-        ),
+  // Store user-review relationship locally
+  Future<void> _storeUserReviewRelationship(
+    int reviewId,
+    int userId,
+    String userName,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'user_review_$reviewId';
+      await prefs.setString(
+        key,
+        jsonEncode({
+          'userId': userId,
+          'userName': userName,
+          'storedAt': DateTime.now().toIso8601String(),
+        }),
       );
+    } catch (e) {
+      debugPrint('Error storing user-review relationship: $e');
     }
-    final streamed = await request.send();
-    final response = await http.Response.fromStream(streamed);
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      return jsonDecode(response.body);
-    } else {
-      final errorData = jsonDecode(response.body);
-      throw Exception(errorData['message'] ?? 'Failed to submit review');
+  }
+
+  // Get stored user info for a review
+  Future<Map<String, dynamic>> _getUserInfoForReview(int reviewId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'user_review_$reviewId';
+      final stored = prefs.getString(key);
+      if (stored != null) {
+        return Map<String, dynamic>.from(jsonDecode(stored));
+      }
+    } catch (e) {
+      debugPrint('Error getting user-review relationship: $e');
+    }
+    return {};
+  }
+
+  // Store reviews locally to supplement API responses
+  void _storeReviewLocally(int productId, Map<String, dynamic> review) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'local_reviews_$productId';
+      final existing = prefs.getStringList(key) ?? [];
+      existing.add(jsonEncode(review));
+      await prefs.setStringList(key, existing);
+    } catch (e) {
+      debugPrint('Error storing review locally: $e');
+    }
+  }
+
+  // Get locally stored reviews to supplement API responses
+  Future<List<Map<String, dynamic>>> _getLocalReviews(int productId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'local_reviews_$productId';
+      final stored = prefs.getStringList(key) ?? [];
+      return stored
+          .map((e) => Map<String, dynamic>.from(jsonDecode(e)))
+          .toList();
+    } catch (e) {
+      debugPrint('Error getting local reviews: $e');
+      return [];
+    }
+  }
+
+  /// Top Rated products. The backend expects a path param.
+  /// Pass a category id if you have one; otherwise 0 or 21 also work per your tests.
+  Future<List<Map<String, dynamic>>> getTopRatedProducts({
+    required int idOrCategory,
+  }) async {
+    try {
+      final raw = await get(ApiPaths.topRatedProducts(idOrCategory));
+
+      // API sometimes returns { data: [ ... ], returnStatus: true }
+      // or just [ ... ]. Handle both.
+      final List items;
+      if (raw is Map && raw['data'] is List) {
+        items = raw['data'];
+      } else if (raw is List) {
+        items = raw;
+      } else {
+        return [];
+      }
+
+      return items
+          .whereType<Map<String, dynamic>>()
+          .map<Map<String, dynamic>>(_mapMaherItemToProductJson)
+          .toList();
+    } catch (e) {
+      debugPrint('getTopRatedProducts error: $e');
+      return [];
     }
   }
 
@@ -409,78 +673,88 @@ class ProductService extends BaseService {
 
   Future<Map<String, dynamic>> getProductsByCategorySlug({
     required String slug,
+    String? parentSlug, // نجربه كـ fallback
     int page = 1,
-    int limit = 9,
-    String? order,
+    int limit = 12,
+    String? order, // لو backend بيدعم ترتيب معين
   }) async {
-    final effectiveSlug = slug.trim();
-    if (effectiveSlug.isEmpty) {
-      throw Exception('Empty slug passed to getProductsByCategorySlug');
+    Future<Map<String, dynamic>> _hit(String s) async {
+      final endpoint =
+          '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(s)}'
+      // لو backend يدعم order كـ query param فعلياً، فعّله هنا:
+      // + (order != null ? '&order=${Uri.encodeComponent(order)}' : '');
+      ;
+
+      // ✅ نفس سلوك الموقع: POST مع querystring فقط
+      final res = await post(endpoint, {}); // body فاضي
+
+      final data = (res['data'] as Map?) ?? const {};
+      final list = (data['list'] as Map?) ?? const {};
+      final items = (list['items'] as List?) ?? const [];
+      final meta = (list['meta'] as Map?) ?? const {};
+
+      final products =
+          items
+              .whereType<Map<String, dynamic>>()
+              .map(Product.fromJson)
+              .toList();
+
+      // نرجع فورمات موحّد يتوافق مع ProductScreen
+      return {
+        'data': products,
+        'meta': {
+          'totalItems': meta['totalItems'] ?? products.length,
+          'itemsPerPage': meta['itemsPerPage'] ?? limit,
+          'totalPages': meta['totalPages'] ?? 1,
+          'currentPage': meta['currentPage'] ?? page,
+        },
+      };
     }
 
-    final buf =
-        StringBuffer('/api/categores/getData')
-          ..write('?slug=${Uri.encodeComponent(effectiveSlug)}')
-          ..write('&page=$page')
-          ..write('&limit=$limit');
-    if (order != null && order.isNotEmpty) {
-      buf.write('&order=${Uri.encodeComponent(order)}');
+    // 1) slug كما هو
+    var out = await _hit(slug);
+    if ((out['data'] as List).isNotEmpty) return out;
+
+    // 2) حلول بديلة للـ slug (trim / lowercase) لو فيه مسافات/حروف كبيرة
+    final trimmed = slug.trim();
+    if (trimmed != slug) {
+      out = await _hit(trimmed);
+      if ((out['data'] as List).isNotEmpty) return out;
+    }
+    final lower = trimmed.toLowerCase();
+    if (lower != trimmed) {
+      out = await _hit(lower);
+      if ((out['data'] as List).isNotEmpty) return out;
     }
 
-    debugPrint('GET ${buf.toString()}');
-    final res = await get(buf.toString());
+    // 3) جرّب الأب لو متاح (زي صفحة Wedding بالموقع بتجيب Occasions)
+    if (parentSlug != null && parentSlug.isNotEmpty) {
+      out = await _hit(parentSlug);
+      if ((out['data'] as List).isNotEmpty) return out;
+    }
 
-    final root = Map<String, dynamic>.from(res);
-    final data = Map<String, dynamic>.from(root['data'] ?? {});
-    final list = Map<String, dynamic>.from(data['list'] ?? {});
-    final rawItems = List.from(list['items'] ?? const []);
-    final meta = Map<String, dynamic>.from(list['meta'] ?? {});
+    // النتيجة الفارغة
+    return out;
+  }
 
-    final products =
-        rawItems.map<Product>((raw) {
-          final m = Map<String, dynamic>.from(raw);
-          final images = _normalizeImages(
-            m['images'],
-            fallbackImage: m['image'],
-          );
-          final qty = m['quantity'] ?? 0;
-          final out = (qty == 0) || (m['availableOnWebsite'] == false);
+  // -------------------- Colors & Stones (filter sources) --------------------
+  Future<List<Map<String, dynamic>>> getColors() async {
+    final res = await get('/api/colors'); // GET
+    final list =
+        (res is Map && res['data'] is List) ? res['data'] as List : const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
 
-          final productJson = {
-            'id': m['id'],
-            'name': m['name'] ?? '',
-            'slug': (m['barcode'] ?? m['id']).toString(),
-            'price': double.tryParse('${m['price']}') ?? 0.0,
-            'price_formatted': m['price']?.toString() ?? '',
-            'original_price':
-                (m['newPrice'] == null)
-                    ? null
-                    : double.tryParse('${m['newPrice']}'),
-            'original_price_formatted': m['newPrice']?.toString() ?? '',
-            'image_with_sizes': {'origin': images},
-            'image': images.isNotEmpty ? images.first : null,
-            'reviews_avg': 0.0,
-            'reviews_count': 0,
-            'is_out_of_stock': out,
-            'stock_status_label': out ? 'Out of stock' : 'In stock',
-            'stock_status_html':
-                out
-                    ? '<span class="stock out-of-stock">Out of stock</span>'
-                    : '<span class="stock in-stock">In stock</span>',
-            'product_options': <dynamic>[],
-          };
-
-          return Product.fromJson(productJson);
-        }).toList();
-
-    return {
-      'data': products,
-      'meta': {
-        'total': meta['totalItems'] ?? products.length,
-        'last_page': meta['totalPages'] ?? 1,
-        'current_page': meta['currentPage'] ?? page,
-        'per_page': meta['itemsPerPage'] ?? limit,
-      },
-    };
+  Future<List<Map<String, dynamic>>> getStones() async {
+    final res = await get('/api/stones'); // GET
+    final list =
+        (res is Map && res['data'] is List) ? res['data'] as List : const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
   }
 }

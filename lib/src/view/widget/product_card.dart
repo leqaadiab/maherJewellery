@@ -3,6 +3,8 @@ import 'package:easy_localization/easy_localization.dart'
 import 'package:flutter/material.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 
+import '../../theme/app_fonts.dart';
+
 class ProductCard extends StatelessWidget {
   final String imageUrl;
   final String title;
@@ -96,7 +98,7 @@ class ProductCard extends StatelessWidget {
                       title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: kAppTextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                         color: AppColors.getPrimaryTextColor(context),
@@ -111,7 +113,7 @@ class ProductCard extends StatelessWidget {
                     children: [
                       Text(
                         displayPrice,
-                        style: const TextStyle(
+                        style: kAppTextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
                           color: AppColors.priceColor,
@@ -122,7 +124,7 @@ class ProductCard extends StatelessWidget {
                       if (hasDiscount) ...[
                         Text(
                           displayOriginalPrice,
-                          style: const TextStyle(
+                          style: kAppTextStyle(
                             fontSize: 12,
                             decoration: TextDecoration.lineThrough,
                             color: AppColors.originalPriceColor,
@@ -146,7 +148,7 @@ class ProductCard extends StatelessWidget {
                           const SizedBox(width: 2),
                           Text(
                             rating?.toStringAsFixed(1) ?? '',
-                            style: TextStyle(
+                            style: kAppTextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w500,
                               color: AppColors.getPrimaryTextColor(context),
@@ -156,7 +158,7 @@ class ProductCard extends StatelessWidget {
                           Expanded(
                             child: Text(
                               '(${reviewsCount ?? 0})',
-                              style: TextStyle(
+                              style: kAppTextStyle(
                                 fontSize: 11,
                                 color: AppColors.getSecondaryTextColor(context),
                               ),
@@ -176,7 +178,7 @@ class ProductCard extends StatelessWidget {
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: kAppTextStyle(
                           fontSize: 11,
                           color: AppColors.getSecondaryTextColor(context),
                         ),

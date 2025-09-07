@@ -26,6 +26,8 @@ import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../model/product.dart';
+
 class ProductDetailScreen extends StatefulWidget {
   final dynamic
   product; // This could be Map<String, dynamic> or your Product model
@@ -37,6 +39,8 @@ class ProductDetailScreen extends StatefulWidget {
 }
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
+  List<Product> _topRatedProducts = [];
+  bool _isLoadingTopRated = false;
   int _selectedQuantity = 1; // Add this variable
   bool _isAddingToCart = false;
   final WishlistService _wishlistService = WishlistService();
@@ -84,39 +88,109 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   final ImagePicker _imagePicker = ImagePicker();
 
   get brand => _productDetail['brand'] as Map<String, dynamic>?;
+  final relatedProducts = <Map<String, dynamic>>[]; // مؤقت فاضي
+  int? _productId;
+  StreamSubscription<Set<int>>? _wishlistSub;
 
   @override
   void initState() {
     super.initState();
+
+    _productId = _extractProductIdFromWidget(); // بدري
     _scrollController.addListener(_onScroll);
     _quantityController.text = _quantity.toString();
     _quantityFocusNode.addListener(_onQuantityFocusChanged);
-    _loadProductDetail();
-    _loadWishlist();
+
+    () async {
+      // مهم: مرة واحدة في بداية عمر التطبيق (ممكن مكان تاني برضو)
+      await WishlistService.checkAndClearWishlistOnApiChange();
+      await WishlistService.bootstrap();
+
+      if (mounted && _productId != null) {
+        setState(() {
+          _isWishlisted = WishlistService.isWishlisted(_productId!);
+        });
+      }
+
+      // اسمع أي تغيّر في المفضلة وحدّث الأيقونة
+      _wishlistSub = WishlistService.changes.listen((ids) {
+        if (!mounted || _productId == null) return;
+        final now = ids.contains(_productId);
+        if (now != _isWishlisted) {
+          setState(() => _isWishlisted = now);
+        }
+      });
+    }();
+
+    _loadProductDetail(); // ده ممكن يكمل ويضبط باقي البيانات ويأكد الـ id
     _loadCartCount();
-    _loadReviews();
     _checkLoginStatus();
     _setupCurrencyChangeListener();
     _setupLanguageChangeListener();
   }
 
-  int? _currentProductId() {
-    final dynamic v =
-        _productDetail['id'] ??
-        (widget.product is Map<String, dynamic>
-            ? widget.product['id']
-            : null) ??
-        // some lists use different keys
-        (widget.product is Map<String, dynamic>
-            ? widget.product['productsId']
-            : null) ??
-        (widget.product is Map<String, dynamic>
-            ? widget.product['productId']
-            : null);
+  int? _extractProductIdFromWidget() {
+    final p = widget.product;
+    if (p is Map<String, dynamic>) {
+      final v = p['id'] ?? p['productsId'] ?? p['productId'] ?? p['slug'];
+      if (v == null) return null;
+      if (v is int) return v;
+      return int.tryParse(v.toString()); // slug رقمي
+    }
+    return null;
+  }
 
-    if (v == null) return null;
-    if (v is int) return v;
-    return int.tryParse(v.toString());
+  String _websiteDate(String iso) {
+    if (iso.isEmpty) return '';
+    try {
+      final dt = DateTime.parse(iso);
+      return DateFormat('dd/MM/yyyy').format(dt.toLocal());
+    } catch (_) {
+      // fallback if server sends non-ISO
+      final onlyDate = iso.split('T').first; // 2025-09-06
+      final parts = onlyDate.split('-'); // [2025,09,06]
+      return (parts.length == 3) ? '${parts[2]}/${parts[1]}/${parts[0]}' : iso;
+    }
+  }
+
+  int _topRatedParam() {
+    // detail may contain 'categories' or 'categores'
+    final cats = (_productDetail['categories'] ?? _productDetail['categores']);
+    if (cats is List && cats.isNotEmpty) {
+      final first = cats.first;
+      final dynamic cid = (first is Map) ? first['id'] : null;
+      if (cid is int) return cid;
+      if (cid is String) return int.tryParse(cid) ?? 21;
+    }
+    return 0; // fallback that works with your backend; use 0 if you prefer
+  }
+
+  int? _currentProductId() {
+    // 1) من التفاصيل بعد التحميل
+    final v1 = _productDetail['id'];
+    if (v1 is int) return v1;
+    if (v1 != null) return int.tryParse(v1.toString());
+
+    // 2) من الـ widget.product (أحيانًا عندك keys مختلفة)
+    final map =
+        (widget.product is Map<String, dynamic>)
+            ? widget.product as Map<String, dynamic>
+            : const {};
+    final dynamic v2 = map['id'] ?? map['productsId'] ?? map['productId'];
+    if (v2 is int) return v2;
+    if (v2 != null) {
+      final parsed = int.tryParse(v2.toString());
+      if (parsed != null) return parsed;
+    }
+
+    // 3) جرّب slug لو كان رقم زي "840"
+    final String? slug = map['slug']?.toString();
+    if (slug != null) {
+      final parsed = int.tryParse(slug);
+      if (parsed != null) return parsed;
+    }
+
+    return null;
   }
 
   dynamic _getProductValue(String key, [dynamic defaultValue]) {
@@ -224,10 +298,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   Future<void> _toggleWishlist() async {
-    if (_productDetail.isEmpty) return;
-
-    // Check if user is logged in
     if (!_isLoggedIn) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('product.login_to_use_wishlist'.tr()),
@@ -236,51 +308,25 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       );
       return;
     }
+    final pid = _productId ?? _currentProductId();
+    if (pid == null) return;
 
-    // Show loading state
-    if (_isWishlisted) {
-      setState(() => _isRemovingFromWishlist = true);
-    } else {
-      setState(() => _isAddingToWishlist = true);
-    }
+    setState(() {
+      if (_isWishlisted) {
+        _isRemovingFromWishlist = true;
+      } else {
+        _isAddingToWishlist = true;
+      }
+    });
 
     try {
-      final productId = _productDetail['id'] as int?;
-      if (productId == null) throw Exception('Invalid product ID');
-
       if (_isWishlisted) {
-        // Remove from wishlist
-        final success = await _wishlistService.removeFromWishlistByProductId(
-          productId,
-        );
-
-        if (success && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('product.removed_from_wishlist'.tr()),
-              backgroundColor: AppColors.success,
-            ),
-          );
-          // Update local state immediately
-          setState(() => _isWishlisted = false);
-        } else if (!success && mounted) {
-          throw Exception('Failed to remove from wishlist');
-        }
+        await _wishlistService.removeFromWishlistByProductId(pid);
       } else {
-        // Add to wishlist
-        await _wishlistService.addToWishlist(productId);
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('product.added_to_wishlist'.tr()),
-              backgroundColor: AppColors.success,
-            ),
-          );
-          // Update local state immediately
-          setState(() => _isWishlisted = true);
-        }
+        await _wishlistService.addToWishlist(pid);
       }
+      // مفيش setState يدوي لتغيير _isWishlisted هنا؛
+      // الـ Stream من الـ service هتحدّثها تلقائي.
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -293,8 +339,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             backgroundColor: AppColors.error,
           ),
         );
-        // Revert the state on error
-        setState(() => _isWishlisted = !_isWishlisted);
       }
     } finally {
       if (mounted) {
@@ -393,46 +437,129 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   Future<void> _loadProductDetail() async {
     setState(() => _isLoading = true);
-    try {
-      final String? productSlug = widget.product['slug']?.toString();
-      final String? productId = widget.product['id']?.toString();
-      Map<String, dynamic> productDetail;
 
+    try {
+      // 1) حدّد المعرف المبدئي من الـ widget (slug أو id)
+      final String? productSlug =
+          (widget.product is Map<String, dynamic>)
+              ? (widget.product as Map<String, dynamic>)['slug']?.toString()
+              : null;
+      final String? productIdStr =
+          (widget.product is Map<String, dynamic>)
+              ? (widget.product as Map<String, dynamic>)['id']?.toString()
+              : null;
+
+      // 2) هات تفاصيل المنتج (slug أولاً ثم id)
+      Map<String, dynamic> productDetail;
       if (productSlug != null && productSlug.isNotEmpty) {
         productDetail = await _productService.getProductDetail(productSlug);
-      } else if (productId != null && productId.isNotEmpty) {
-        productDetail = await _productService.getProductDetailById(productId);
+      } else if (productIdStr != null && productIdStr.isNotEmpty) {
+        productDetail = await _productService.getProductDetailById(
+          productIdStr,
+        );
       } else {
         throw Exception('No product identifier (slug or id) provided');
       }
 
-      final relatedProducts = <Map<String, dynamic>>[]; // مؤقت فاضي
+      // 3) نفكّ البيانات ونجهّز الصور
+      final mappedData = Map<String, dynamic>.from(productDetail['data'] ?? {});
+      final imgWithSizes = mappedData['image_with_sizes'];
+      final List<String> images =
+          (imgWithSizes is Map && imgWithSizes['origin'] is List)
+              ? List<String>.from(imgWithSizes['origin'] as List)
+              : <String>[];
 
-      if (mounted) {
-        setState(() {
-          _productDetail = Map<String, dynamic>.from(
-            productDetail['data'] ?? {},
-          );
-          _attributeSets = List.from(
-            productDetail['attribute_sets'] ?? const [],
-          );
-          _productImages = List<String>.from(
-            (_productDetail['image_with_sizes']?['origin']) ?? const [],
-          );
-          _relatedProducts = relatedProducts;
-          _isLoading = false;
-        });
+      // 4) استخرج الـ id النهائي من التفاصيل
+      int? idFromDetail;
+      final v = mappedData['id'];
+      if (v is int) {
+        idFromDetail = v;
+      } else if (v != null) {
+        idFromDetail = int.tryParse(v.toString());
       }
+
+      // خزّن الـ productId النهائي (لو ماكانش متحدد قبل كده)
+      _productId = _productId ?? idFromDetail ?? _currentProductId();
+
+      // 5) احسب متوسط التقييم وعدد المراجعات (اختياري/لا يؤثر لو فشل)
+      double reviewsAvg = 0.0;
+      int reviewsCount = 0;
+      if (_productId != null) {
+        try {
+          final reviewsData = await _productService
+              .getProductReviewsByProductId(_productId!);
+          final reviewsList = reviewsData['reviews'] as List<dynamic>? ?? [];
+          reviewsCount = reviewsList.length;
+
+          if (reviewsList.isNotEmpty) {
+            final total = reviewsList.fold<double>(0, (sum, r) {
+              if (r is Map<String, dynamic>) {
+                final rating = r['rating'] ?? r['star'] ?? 0;
+                return sum +
+                    (rating is int
+                        ? rating.toDouble()
+                        : (rating as num).toDouble());
+              }
+              return sum;
+            });
+            reviewsAvg = total / reviewsCount;
+          }
+        } catch (e) {
+          debugPrint('Reviews load failed (ignored): $e');
+        }
+      }
+
+      // 6) دمج بيانات التقييم مع التفاصيل
+      final updatedProductDetail = {
+        ...mappedData,
+        'reviews_avg': reviewsAvg,
+        'reviews_count': reviewsCount,
+      };
+
+      // 7) جيب Top Rated بناءً على أول تصنيف (لو متاح)
+      int topRatedParam = 0;
+      final cats =
+          (updatedProductDetail['categories'] ??
+              updatedProductDetail['categores']);
+      if (cats is List && cats.isNotEmpty) {
+        final first = cats.first;
+        final dynamic cid = (first is Map) ? first['id'] : null;
+        if (cid is int) {
+          topRatedParam = cid;
+        } else if (cid is String) {
+          topRatedParam = int.tryParse(cid) ?? 0;
+        }
+      }
+      final topRated = await _productService.getTopRatedProducts(
+        idOrCategory: topRatedParam,
+      );
+
+      // 8) حدّث الحالة + حالة القلب من الكاش الموحد
+      if (!mounted) return;
+      setState(() {
+        _productDetail = updatedProductDetail;
+        _attributeSets = List.from(productDetail['attribute_sets'] ?? const []);
+        _productImages = images;
+        _relatedProducts = topRated;
+        _isLoading = false;
+
+        if (_productId != null) {
+          _isWishlisted = WishlistService.isWishlisted(_productId!);
+        }
+      });
+
+      // 9) حمّل المراجعات لقسم الريفيوهات (منفصل عن التقييم)
+      await _loadReviews();
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _isLoading = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
     }
   }
 
+  // In your product detail screen, force refresh both cart and reviews
   Future<void> _loadReviews() async {
     setState(() {
       _isLoadingReviews = true;
@@ -440,18 +567,37 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     });
 
     try {
-      final response = await _productService.getProductReviews(
-        widget.product['slug'],
-      );
+      int? pid = _currentProductId();
+      if (pid == null) {
+        setState(() {
+          _isLoadingReviews = false;
+        });
+        return;
+      }
+
+      // Force refresh cart first to get latest user info
+      await _loadCartCount();
+
+      // Then load reviews
+      final resp = await _productService.getProductReviewsByProductId(pid);
+      final List reviewList =
+          (resp['reviews'] is List) ? resp['reviews'] : const [];
 
       if (mounted) {
         setState(() {
-          _reviews = List<Review>.from(
-            response['reviews'].map((review) => Review.fromJson(review)),
-          );
+          _reviews =
+              reviewList
+                  .whereType<Map<String, dynamic>>()
+                  .map((m) => Review.fromJson(m))
+                  .toList();
+          _hasReviewed = resp['has_reviewed'] == true;
           _isLoadingReviews = false;
-          _hasReviewed = response['has_reviewed'];
         });
+
+        // Debug: Check if we got user names
+        for (final review in _reviews) {
+          debugPrint('Review ${review.userName}: ${review.comment}');
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -932,7 +1078,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   Future<void> _submitReview() async {
-    // Dismiss keyboard
+    if (_isSubmittingReview) return;
     FocusScope.of(context).unfocus();
 
     if (_selectedRating == 0) {
@@ -944,8 +1090,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       );
       return;
     }
-
-    if (_reviewCommentController.text.isEmpty) {
+    final String comment = _reviewCommentController.text.trim();
+    if (comment.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('product.please_write_review'.tr()),
@@ -955,17 +1101,57 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       return;
     }
 
-    setState(() {
-      _isSubmittingReview = true;
-    });
+    setState(() => _isSubmittingReview = true);
 
     try {
-      await _productService.submitProductReview(
-        productId: _productDetail['id'] as int,
+      final int? pid = _currentProductId();
+      if (pid == null) throw Exception('Missing product id');
+
+      final result = await _productService.submitProductComment(
+        productId: pid,
         rating: _selectedRating,
-        comment: _reviewCommentController.text,
-        images: _selectedImages.isNotEmpty ? _selectedImages : null,
+        comment: comment,
       );
+      debugPrint('Submit result: $result');
+      if (result['normalized'] != null) {
+        debugPrint('Normalized review: ${result['normalized']}');
+      }
+      // Handle the response - check for normalized data first
+      if (result['normalized'] != null) {
+        // Use the normalized review from the service
+        setState(() {
+          _reviews.insert(
+            0,
+            Review.fromJson(Map<String, dynamic>.from(result['normalized'])),
+          );
+          _hasReviewed = true;
+        });
+      } else if (result['raw'] != null) {
+        // Fallback: create review from raw response
+        final rawReview = Map<String, dynamic>.from(result['raw']);
+        final review = Review.fromJson({
+          'id': rawReview['id'],
+          'star': _selectedRating,
+          'comment': comment,
+          'created_at':
+              rawReview['createdAt'] ?? DateTime.now().toIso8601String(),
+          'created_at_tz':
+              rawReview['createdAt'] ?? DateTime.now().toIso8601String(),
+          'user_name':
+              result['userName'] ??
+              await TokenService.getUserFullName() ??
+              'Guest',
+          'user_avatar': '',
+          'images': [],
+        });
+        setState(() {
+          _reviews.insert(0, review);
+          _hasReviewed = true;
+        });
+      } else {
+        // Final fallback: reload reviews from server
+        await _loadReviews();
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -974,16 +1160,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
             backgroundColor: AppColors.success,
           ),
         );
+      }
 
-        // Reset form
+      // Reset form
+      if (mounted) {
         setState(() {
           _selectedRating = 0;
           _reviewCommentController.clear();
           _selectedImages.clear();
         });
-
-        // Reload reviews
-        await _loadReviews();
       }
     } catch (e) {
       if (mounted) {
@@ -995,11 +1180,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         );
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _isSubmittingReview = false;
-        });
-      }
+      if (mounted) setState(() => _isSubmittingReview = false);
     }
   }
 
@@ -2380,8 +2561,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                                     size: 18,
                                                     color:
                                                         index <
-                                                                (_productDetail['reviews_avg'] ??
-                                                                        0)
+                                                                ((_productDetail['reviews_avg'] ??
+                                                                            0)
+                                                                        as num)
                                                                     .floor()
                                                             ? AppColors.primary
                                                             : AppColors.getBorderColor(
@@ -2417,51 +2599,51 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                       mainAxisAlignment: MainAxisAlignment.end,
                                       children: [
                                         // Compare button
-                                        Container(
-                                          width: 44,
-                                          height: 44,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                              color: AppColors.getBorderColor(
-                                                context,
-                                              ),
-                                              width: 1,
-                                            ),
-                                          ),
-                                          child: IconButton(
-                                            padding: EdgeInsets.zero,
-                                            onPressed:
-                                                _isAddingToCompare
-                                                    ? null
-                                                    : _addToCompare,
-                                            icon:
-                                                _isAddingToCompare
-                                                    ? const SizedBox(
-                                                      width: 18,
-                                                      height: 18,
-                                                      child: CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                        valueColor:
-                                                            AlwaysStoppedAnimation<
-                                                              Color
-                                                            >(Colors.black87),
-                                                      ),
-                                                    )
-                                                    : SvgPicture.asset(
-                                                      'assets/images/icons/compare.svg',
-                                                      width: 20,
-                                                      height: 20,
-                                                      colorFilter: ColorFilter.mode(
-                                                        AppColors.getSecondaryTextColor(
-                                                          context,
-                                                        ),
-                                                        BlendMode.srcIn,
-                                                      ),
-                                                    ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
+                                        // Container(
+                                        //   width: 44,
+                                        //   height: 44,
+                                        //   decoration: BoxDecoration(
+                                        //     shape: BoxShape.circle,
+                                        //     border: Border.all(
+                                        //       color: AppColors.getBorderColor(
+                                        //         context,
+                                        //       ),
+                                        //       width: 1,
+                                        //     ),
+                                        //   ),
+                                        //   child: IconButton(
+                                        //     padding: EdgeInsets.zero,
+                                        //     onPressed:
+                                        //         _isAddingToCompare
+                                        //             ? null
+                                        //             : _addToCompare,
+                                        //     icon:
+                                        //         _isAddingToCompare
+                                        //             ? const SizedBox(
+                                        //               width: 18,
+                                        //               height: 18,
+                                        //               child: CircularProgressIndicator(
+                                        //                 strokeWidth: 2,
+                                        //                 valueColor:
+                                        //                     AlwaysStoppedAnimation<
+                                        //                       Color
+                                        //                     >(Colors.black87),
+                                        //               ),
+                                        //             )
+                                        //             : SvgPicture.asset(
+                                        //               'assets/images/icons/compare.svg',
+                                        //               width: 20,
+                                        //               height: 20,
+                                        //               colorFilter: ColorFilter.mode(
+                                        //                 AppColors.getSecondaryTextColor(
+                                        //                   context,
+                                        //                 ),
+                                        //                 BlendMode.srcIn,
+                                        //               ),
+                                        //             ),
+                                        //   ),
+                                        // ),
+                                        // const SizedBox(width: 8),
                                         // Wishlist button
                                         // Wishlist button
                                         Container(
@@ -2776,6 +2958,11 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                               ),
                               const SizedBox(height: 10),
                               HtmlWidget(
+                                textStyle: kAppTextStyle(
+                                  color: AppColors.getSecondaryTextColor(
+                                    context,
+                                  ),
+                                ),
                                 _productDetail['description'] ?? '',
                                 customStylesBuilder: (element) {
                                   if (element.localName == 'img') {
@@ -3442,9 +3629,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                           maxLines: 6,
                                           minLines: 4,
                                         ),
-                                        const SizedBox(height: 24),
-                                        // Image upload section - simplified
-                                        _buildImageUploadSection(),
+                                        // // Image upload section - simplified
+                                        // _buildImageUploadSection(),
                                         const SizedBox(height: 32),
                                         // Submit button - clean design
                                         SizedBox(
@@ -3690,21 +3876,28 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                       final review = entry.value;
                                       final isLast =
                                           index == _reviews.length - 1;
+                                      final String displayName =
+                                          (review.userName.trim().isNotEmpty)
+                                              ? review.userName.trim()
+                                              : '';
 
+                                      final String displayDate = _websiteDate(
+                                        (review.createdAtTz.isNotEmpty
+                                            ? review.createdAtTz
+                                            : review.createdAt),
+                                      );
                                       return Column(
                                         children: [
                                           _buildReviewItem(
                                             avatar: review.userAvatar,
-                                            name: review.userName,
+                                            name: displayName,
                                             rating: review.star,
-                                            date: review.createdAt,
+                                            date: displayDate,
                                             comment: review.comment,
                                             orderedAt: review.orderedAt ?? '',
                                             images:
                                                 review.images
-                                                    .map(
-                                                      (image) => image.fullUrl,
-                                                    )
+                                                    .map((i) => i.fullUrl)
                                                     .toList(),
                                           ),
                                           if (!isLast) ...[
@@ -3727,6 +3920,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                 color: AppColors.getBorderColor(context),
                                 thickness: 1,
                               ),
+
                               const SizedBox(height: 24),
                               Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -3927,59 +4121,55 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       children: [
         Row(
           children: [
-            CircleAvatar(
-              backgroundColor: AppColors.getSkeletonColor(context),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Image.network(
-                  avatar,
-                  fit: BoxFit.cover,
-                  width: 40,
-                  height: 40,
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
+            // CircleAvatar(
+            //   backgroundColor: AppColors.getSkeletonColor(context),
+            //   child: ClipRRect(
+            //     borderRadius: BorderRadius.circular(20),
+            //     child: Image.network(
+            //       avatar,
+            //       fit: BoxFit.cover,
+            //       width: 40,
+            //       height: 40,
+            //     ),
+            //   ),
+            // ),
+            // const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // stars row
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: List.generate(
+                      5,
+                      (index) => Icon(
+                        Icons.star,
+                        size: 16,
+                        color:
+                            index < rating
+                                ? AppColors.primary
+                                : AppColors.getBorderColor(context),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  // name - date (like the website)
+                  Row(
                     children: [
                       Text(
                         name,
                         style: kAppTextStyle(
                           fontSize: 14,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                       Text(
-                        orderedAt,
+                        ' - ',
                         style: kAppTextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
+                          fontSize: 12,
+                          color: AppColors.getSecondaryTextColor(context),
                         ),
                       ),
-                    ],
-                  ),
-
-                  Row(
-                    children: [
-                      Row(
-                        children: List.generate(
-                          5,
-                          (index) => Icon(
-                            Icons.star,
-                            size: 16,
-                            color:
-                                index < rating
-                                    ? AppColors.primary
-                                    : AppColors.getBorderColor(context),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
                       Text(
                         date,
                         style: kAppTextStyle(
@@ -3989,19 +4179,21 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 4),
+                  // comment body
+                  Text(
+                    comment,
+                    style: kAppTextStyle(
+                      fontSize: 14,
+                      color: AppColors.getPrimaryTextColor(context),
+                    ),
+                  ),
                 ],
               ),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text(
-          comment,
-          style: kAppTextStyle(
-            fontSize: 14,
-            color: AppColors.getSecondaryTextColor(context),
-          ),
-        ),
+
         if (images.isNotEmpty) ...[
           const SizedBox(height: 16),
           SizedBox(
@@ -4354,144 +4546,144 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     );
   }
 
-  Widget _buildImageUploadSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Upload photos section - matching the attached image design
-        GestureDetector(
-          onTap: _selectedImages.length < 6 ? _pickImages : null,
-          child: Container(
-            width: double.infinity,
-            height: 120,
-            decoration: BoxDecoration(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: AppColors.getBorderColor(context),
-                width: 2,
-                strokeAlign: BorderSide.strokeAlignInside,
-              ),
-            ),
-            child: CustomPaint(
-              painter: DashedBorderPainter(
-                color: AppColors.getBorderColor(context),
-                strokeWidth: 2,
-                dashLength: 8,
-                dashSpace: 4,
-              ),
-              child: Container(
-                width: double.infinity,
-                height: double.infinity,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.photo_camera_outlined,
-                      size: 32,
-                      color: AppColors.getSecondaryTextColor(context),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Upload photos',
-                      style: kAppTextStyle(
-                        fontSize: 14,
-                        color: AppColors.getSecondaryTextColor(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        // Info section - matching the attached image
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: AppColors.getSurfaceColor(context),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.info_outline,
-                size: 16,
-                color: Color(0xFF1976D2),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'You can upload up to 6 photos, each photo maximum size is 2 MB.',
-                  style: kAppTextStyle(
-                    fontSize: 12,
-                    color: const Color(0xFF1976D2),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-
-        // Selected images - clean display
-        if (_selectedImages.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children:
-                _selectedImages.asMap().entries.map((entry) {
-                  final index = entry.key;
-                  final image = entry.value;
-                  return Stack(
-                    children: [
-                      Container(
-                        width: 80,
-                        height: 80,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: AppColors.getBorderColor(context),
-                          ),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.file(image, fit: BoxFit.cover),
-                        ),
-                      ),
-                      Positioned(
-                        top: 4,
-                        right: 4,
-                        child: GestureDetector(
-                          onTap: () => _removeImage(index),
-                          child: Container(
-                            width: 20,
-                            height: 20,
-                            decoration: const BoxDecoration(
-                              color: Colors.red,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.close,
-                              size: 12,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
-                }).toList(),
-          ),
-        ],
-      ],
-    );
-  }
+  // Widget _buildImageUploadSection() {
+  //   return Column(
+  //     crossAxisAlignment: CrossAxisAlignment.start,
+  //     children: [
+  //       // Upload photos section - matching the attached image design
+  //       GestureDetector(
+  //         onTap: _selectedImages.length < 6 ? _pickImages : null,
+  //         child: Container(
+  //           width: double.infinity,
+  //           height: 120,
+  //           decoration: BoxDecoration(
+  //             color: Colors.transparent,
+  //             borderRadius: BorderRadius.circular(8),
+  //             border: Border.all(
+  //               color: AppColors.getBorderColor(context),
+  //               width: 2,
+  //               strokeAlign: BorderSide.strokeAlignInside,
+  //             ),
+  //           ),
+  //           child: CustomPaint(
+  //             painter: DashedBorderPainter(
+  //               color: AppColors.getBorderColor(context),
+  //               strokeWidth: 2,
+  //               dashLength: 8,
+  //               dashSpace: 4,
+  //             ),
+  //             child: Container(
+  //               width: double.infinity,
+  //               height: double.infinity,
+  //               decoration: BoxDecoration(
+  //                 borderRadius: BorderRadius.circular(8),
+  //               ),
+  //               child: Column(
+  //                 mainAxisAlignment: MainAxisAlignment.center,
+  //                 children: [
+  //                   Icon(
+  //                     Icons.photo_camera_outlined,
+  //                     size: 32,
+  //                     color: AppColors.getSecondaryTextColor(context),
+  //                   ),
+  //                   const SizedBox(height: 8),
+  //                   Text(
+  //                     'Upload photos',
+  //                     style: kAppTextStyle(
+  //                       fontSize: 14,
+  //                       color: AppColors.getSecondaryTextColor(context),
+  //                     ),
+  //                   ),
+  //                 ],
+  //               ),
+  //             ),
+  //           ),
+  //         ),
+  //       ),
+  //       const SizedBox(height: 12),
+  //       // Info section - matching the attached image
+  //       Container(
+  //         width: double.infinity,
+  //         padding: const EdgeInsets.all(12),
+  //         decoration: BoxDecoration(
+  //           color: AppColors.getSurfaceColor(context),
+  //           borderRadius: BorderRadius.circular(6),
+  //         ),
+  //         child: Row(
+  //           children: [
+  //             const Icon(
+  //               Icons.info_outline,
+  //               size: 16,
+  //               color: Color(0xFF1976D2),
+  //             ),
+  //             const SizedBox(width: 8),
+  //             Expanded(
+  //               child: Text(
+  //                 'You can upload up to 6 photos, each photo maximum size is 2 MB.',
+  //                 style: kAppTextStyle(
+  //                   fontSize: 12,
+  //                   color: const Color(0xFF1976D2),
+  //                 ),
+  //               ),
+  //             ),
+  //           ],
+  //         ),
+  //       ),
+  //
+  //       // Selected images - clean display
+  //       if (_selectedImages.isNotEmpty) ...[
+  //         const SizedBox(height: 16),
+  //         Wrap(
+  //           spacing: 8,
+  //           runSpacing: 8,
+  //           children:
+  //               _selectedImages.asMap().entries.map((entry) {
+  //                 final index = entry.key;
+  //                 final image = entry.value;
+  //                 return Stack(
+  //                   children: [
+  //                     Container(
+  //                       width: 80,
+  //                       height: 80,
+  //                       decoration: BoxDecoration(
+  //                         borderRadius: BorderRadius.circular(8),
+  //                         border: Border.all(
+  //                           color: AppColors.getBorderColor(context),
+  //                         ),
+  //                       ),
+  //                       child: ClipRRect(
+  //                         borderRadius: BorderRadius.circular(8),
+  //                         child: Image.file(image, fit: BoxFit.cover),
+  //                       ),
+  //                     ),
+  //                     Positioned(
+  //                       top: 4,
+  //                       right: 4,
+  //                       child: GestureDetector(
+  //                         onTap: () => _removeImage(index),
+  //                         child: Container(
+  //                           width: 20,
+  //                           height: 20,
+  //                           decoration: const BoxDecoration(
+  //                             color: Colors.red,
+  //                             shape: BoxShape.circle,
+  //                           ),
+  //                           child: const Icon(
+  //                             Icons.close,
+  //                             size: 12,
+  //                             color: Colors.white,
+  //                           ),
+  //                         ),
+  //                       ),
+  //                     ),
+  //                   ],
+  //                 );
+  //               }).toList(),
+  //         ),
+  //       ],
+  //     ],
+  //   );
+  // }
 }
 
 // Custom painter for dashed border

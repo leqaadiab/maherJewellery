@@ -24,20 +24,21 @@ class AuthService extends BaseService {
   }
 
   Future<AuthResponse> login(LoginRequest request) async {
-    try {
-      final res = await postAuth(
-        ApiPaths.login,
-        Map<String, Object>.from(request.toJson()),
+    final res = await postAuth(
+      ApiPaths.login,
+      Map<String, Object>.from(request.toJson()),
+    );
+    final data = _unwrap(res);
+    await NotificationService.registerDeviceToken();
+    final auth = AuthResponse.fromJson(data);
+    await TokenService.saveToken(auth.token);
+    if (auth.userId != null && (auth.userName?.trim().isNotEmpty ?? false)) {
+      await TokenService.saveLoginProfile(
+        userId: auth.userId!,
+        fullName: auth.userName!.trim(),
       );
-      final data = _unwrap(res);
-      // Device token AFTER a successful login
-      await NotificationService.registerDeviceToken();
-      return AuthResponse.fromJson(data);
-    } catch (e) {
-      var msg = e.toString();
-      if (msg.startsWith('Exception: ')) msg = msg.substring(11);
-      throw Exception(msg);
     }
+    return auth;
   }
 
   Future<AuthResponse> register(RegisterRequest request) async {

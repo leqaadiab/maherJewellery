@@ -74,28 +74,76 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   Future<void> _loadCart() async {
+    if (!mounted) return; // لو الشاشة مش موجودة خلاص
     setState(() => _isLoading = true);
 
     try {
       final cart = await _cartService.getMyCartSummary();
       final items = await _cartService.getMyCartItemsForUi();
 
+      if (!mounted) return;
       setState(() {
         _cartItems = items;
         _itemCount = items.length;
 
         final totalStr = cart?['total']?.toString() ?? '0';
-        _cartTotal = double.tryParse(totalStr) ?? 0.0; // << use server total
+        _cartTotal = double.tryParse(totalStr) ?? 0.0;
       });
     } catch (e) {
       debugPrint("Error loading cart: $e");
+      if (!mounted) return;
       setState(() {
         _cartItems = [];
         _itemCount = 0;
         _cartTotal = 0.0;
+        _error = e.toString();
       });
     } finally {
+      if (!mounted) return;
       setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _loadCartItems({bool showLoading = true}) async {
+    if (!mounted) return;
+    if (showLoading) {
+      setState(() {
+        _isLoading = true;
+        _error = '';
+      });
+    }
+
+    try {
+      final items = await _cartService.getMyCartItemsForUi();
+      final cart = await _cartService.getMyCartSummary();
+
+      if (!mounted) return;
+      setState(() {
+        _cartItems = items;
+        _itemCount = items.length;
+
+        final totalStr = cart?['total']?.toString() ?? '0';
+        _cartTotal = double.tryParse(totalStr) ?? 0.0;
+
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+        _cartItems = [];
+        _cartTotal = 0.0;
+        _itemCount = 0;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to load cart: $e', style: kAppTextStyle()),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
     }
   }
 
@@ -123,50 +171,6 @@ class _CartScreenState extends State<CartScreen> {
         .listen((_) {
           if (mounted) _loadCart(); // <= was _loadCartItems(...)
         });
-  }
-
-  Future<void> _loadCartItems({bool showLoading = true}) async {
-    if (showLoading) {
-      setState(() {
-        _isLoading = true;
-        _error = '';
-      });
-    }
-
-    try {
-      // fetch items + summary (totals) together
-      final items = await _cartService.getMyCartItemsForUi();
-      final cart = await _cartService.getMyCartSummary();
-
-      if (mounted) {
-        setState(() {
-          _cartItems = items;
-          _itemCount = items.length;
-
-          final totalStr = cart?['total']?.toString() ?? '0';
-          _cartTotal = double.tryParse(totalStr) ?? 0.0;
-
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _isLoading = false;
-          _cartItems = [];
-          _cartTotal = 0.0;
-          _itemCount = 0;
-        });
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to load cart: $e', style: kAppTextStyle()),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
-    }
   }
 
   bool _translationExists(String key) {

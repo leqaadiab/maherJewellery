@@ -20,7 +20,7 @@ class ProfileService extends BaseService {
 
   Future<Map<String, dynamic>> getProfile() async {
     try {
-      final response = await post(ApiPaths.getProfile, {}); // no body needed
+      final response = await post(ApiPaths.getProfile, {});
       return _unwrap(response);
     } catch (e) {
       final msg = e.toString();

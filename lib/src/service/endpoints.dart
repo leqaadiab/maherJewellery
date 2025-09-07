@@ -33,11 +33,16 @@ class ApiPaths {
 
   // Search with pagination (POST with query ?limit=&page=)
   static const String productsSearch = '/api/products/search';
+  static String topRatedProducts(int id) =>
+      '/api/products/topRate@Products/$id';
 
   // Reviews / comments
+
+  static const String addComment = '/api/products/addComment';
   static String commentsByProduct(int productId) =>
       '/api/products/getComments/$productId'; // GET
-  static const String addComment = '/api/products/addComment';
+  static String productComments(int productId) =>
+      '/api/products/getComments/$productId';
 
   // Wishlist
   static const String wishlist = '/api/wishlist';

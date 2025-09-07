@@ -21,7 +21,6 @@ class CategoryScreen extends StatefulWidget {
 class _CategoryScreenState extends State<CategoryScreen> {
   bool _isLoading = true;
   String? _error;
-  List<Category> _allCategories = [];
   List<Category> _parentCategories = [];
   int _selectedIndex = 0;
   final CategoryService _categoryService = CategoryService();
@@ -36,37 +35,33 @@ class _CategoryScreenState extends State<CategoryScreen> {
     try {
       final categories = await _categoryService.getCategoriesTree();
 
-      if (mounted) {
-        setState(() {
-          // الشجرة بترجع الأقسام الرئيسية ومعاها children بالفعل
-          _parentCategories = categories;
-          _isLoading = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _parentCategories = categories;
+        // حماية لو الاندكس قديم/أكبر من الطول
+        if (_selectedIndex >= _parentCategories.length) {
+          _selectedIndex = 0;
+        }
+        _isLoading = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _isLoading = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
     }
   }
 
-  // بدل الدالة القديمة التي تفلتر من قائمة مسطحة، استخدم:
   List<Category> _getChildCategories() {
     if (_parentCategories.isEmpty) return [];
-    return _parentCategories[_selectedIndex].children;
+    final i = _selectedIndex.clamp(0, _parentCategories.length - 1);
+    return _parentCategories[i].children;
   }
 
   Widget _buildLoadingState() {
     return Row(
-      children: [
-        // Left side - Categories list skeleton
-        _buildLeftPanelSkeleton(),
-        // Right side - Subcategories grid skeleton
-        _buildRightPanelSkeleton(),
-      ],
+      children: [_buildLeftPanelSkeleton(), _buildRightPanelSkeleton()],
     );
   }
 
@@ -81,7 +76,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
       child: ListView.builder(
         itemCount: 6,
         itemBuilder: (context, index) {
-          final isSelected = index == 0; // First item appears selected
+          final isSelected = index == 0;
           return Container(
             padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
             decoration: BoxDecoration(
@@ -99,7 +94,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
             ),
             child: Column(
               children: [
-                // Category image placeholder
                 Container(
                   width: 48,
                   height: 48,
@@ -109,7 +103,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                // Category name placeholder
                 Container(
                   width: double.infinity,
                   height: 12,
@@ -119,7 +112,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                // Category name second line placeholder
                 Container(
                   width: 60,
                   height: 12,
@@ -141,7 +133,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header skeleton
           Padding(
             padding: const EdgeInsets.all(16.0),
             child: Row(
@@ -166,7 +157,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
               ],
             ),
           ),
-          // Grid skeleton
           Expanded(
             child: GridView.builder(
               padding: const EdgeInsets.all(16),
@@ -186,7 +176,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      // Category image placeholder
                       Container(
                         width: 80,
                         height: 80,
@@ -196,7 +185,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      // Category name placeholder
                       Container(
                         width: 100,
                         height: 14,
@@ -206,7 +194,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      // Featured badge placeholder (for some items)
                       if (index % 3 == 0)
                         Container(
                           width: 60,
@@ -256,7 +243,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
                 child: Row(
                   children: [
                     if (Directionality.of(context) == ui.TextDirection.rtl) ...[
-                      // In RTL: text first, then search button on the left
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.only(left: 10),
@@ -303,7 +289,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
                         ),
                       ),
                     ] else ...[
-                      // In LTR: text first, then search button on the right
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.only(left: 10),
@@ -393,7 +378,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                 onRefresh: _loadCategories,
                 child: Row(
                   children: [
-                    // Left side - Categories list
+                    // القائمة اليسار
                     Container(
                       width: 120,
                       decoration: BoxDecoration(
@@ -437,7 +422,6 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                     color: AppColors.getBorderColor(context),
                                     width: 1,
                                   ),
-
                                   left:
                                       Directionality.of(context) ==
                                               ui.TextDirection.ltr
@@ -523,7 +507,8 @@ class _CategoryScreenState extends State<CategoryScreen> {
                         },
                       ),
                     ),
-                    // Right side - Subcategories grid
+
+                    // يمين: شبكة الأبناء
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -533,6 +518,8 @@ class _CategoryScreenState extends State<CategoryScreen> {
                               padding: const EdgeInsets.all(16.0),
                               child: GestureDetector(
                                 onTap: () {
+                                  final parent =
+                                      _parentCategories[_selectedIndex];
                                   Navigator.pushReplacement(
                                     context,
                                     MaterialPageRoute(
@@ -540,15 +527,9 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                           (context) => MainScreen(
                                             initialIndex: 2,
                                             productScreen: ProductScreen(
-                                              categorySlug:
-                                                  _parentCategories[_selectedIndex]
-                                                      .slug,
-                                              categoryId:
-                                                  _parentCategories[_selectedIndex]
-                                                      .id,
-                                              categoryName:
-                                                  _parentCategories[_selectedIndex]
-                                                      .name,
+                                              // 👈 نبعث الـ slug فقط للأب
+                                              categorySlug: parent.slug,
+                                              categoryName: parent.name,
                                             ),
                                           ),
                                     ),
@@ -592,7 +573,10 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                   ),
                               itemCount: _getChildCategories().length,
                               itemBuilder: (context, index) {
+                                final parent =
+                                    _parentCategories[_selectedIndex];
                                 final category = _getChildCategories()[index];
+
                                 return GestureDetector(
                                   onTap: () {
                                     Navigator.pushReplacement(
@@ -602,8 +586,10 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                             (context) => MainScreen(
                                               initialIndex: 2,
                                               productScreen: ProductScreen(
+                                                // 👇 الإبن + parentSlug للاحتياط
                                                 categorySlug: category.slug,
                                                 categoryName: category.name,
+                                                parentSlug: parent.slug, // NEW
                                               ),
                                             ),
                                       ),

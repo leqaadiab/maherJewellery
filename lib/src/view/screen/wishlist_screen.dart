@@ -105,24 +105,30 @@ class WishlistScreenState extends State<WishlistScreen> {
     }
   }
 
-  Future<void> _removeFromWishlist(String wishlistItemId) async {
+  Future<void> _removeFromWishlist(
+    String wishlistItemId, {
+    String? productId,
+  }) async {
     if (wishlistItemId.isEmpty) return;
-
     try {
-      final success = await _wishlistService.removeFromWishlist(
+      final ok = await _wishlistService.removeFromWishlist(
         int.parse(wishlistItemId),
       );
-
-      if (success) {
-        await _loadWishlist();
+      if (ok) {
+        // حدث القائمة محليًا بدل ما تعيد التحميل كله (أسرع + ناعم)
+        setState(() {
+          _wishlistItems.removeWhere(
+            (e) => (_getWishlistItemId(e) == wishlistItemId),
+          );
+        });
         _showSnackBar(
           'wishlist.item_removed_from_wishlist'.tr(),
           AppColors.success,
         );
       } else {
-        throw Exception('Failed to remove item');
+        throw Exception('Failed');
       }
-    } catch (e) {
+    } catch (_) {
       _showSnackBar('wishlist.failed_to_remove_item'.tr(), AppColors.error);
     }
   }

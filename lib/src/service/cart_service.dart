@@ -31,7 +31,7 @@ class CartService extends BaseService {
   /// GET /api/carts/getMyCart  ->  { data: { id, total, cartItemsList:[...] }, returnStatus:true }
   Future<Map<String, dynamic>?> _getMyCartRaw() async {
     final res = await get(ApiPaths.getMyCart);
-    if (kDebugMode) debugPrint('[Cart] getMyCart <- $res');
+    // if (kDebugMode) debugPrint('[Cart] getMyCart <- $res');
 
     if (res is Map && res['data'] is Map) {
       final data = Map<String, dynamic>.from(res['data']);

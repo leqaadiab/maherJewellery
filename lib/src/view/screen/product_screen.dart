@@ -24,6 +24,7 @@ class ProductScreen extends StatefulWidget {
 
   /// نستخدمها لما نفتح من شاشة التصنيفات الجديدة
   final String? categorySlug;
+  final String? parentSlug;
 
   const ProductScreen({
     super.key,
@@ -32,6 +33,7 @@ class ProductScreen extends StatefulWidget {
     this.categoryName,
     this.brandName,
     this.categorySlug,
+    this.parentSlug,
   });
 
   @override
@@ -137,8 +139,9 @@ class _ProductScreenState extends State<ProductScreen> {
       if (widget.categorySlug != null && widget.categorySlug!.isNotEmpty) {
         response = await _productService.getProductsByCategorySlug(
           slug: widget.categorySlug!,
+          parentSlug: widget.parentSlug, // NEW
           page: _currentPage,
-          limit: 9,
+          limit: 12, // FIX: الموقع يستخدم 12
           order: _sortBy == 'default_sorting' ? null : _sortBy,
         );
       } else {

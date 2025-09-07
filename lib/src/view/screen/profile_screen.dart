@@ -21,7 +21,6 @@ import 'package:martfury/src/service/token_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/utils/restart_widget.dart';
-import 'package:martfury/src/view/screen/compare_screen.dart';
 import 'package:martfury/src/view/screen/edit_profile_screen.dart';
 import 'package:martfury/src/view/screen/manage_address_screen.dart';
 import 'package:martfury/src/view/screen/orders_screen.dart';
@@ -645,25 +644,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
           // Compare button with badge
           Stack(
             children: [
-              IconButton(
-                icon: SvgPicture.asset(
-                  'assets/images/icons/compare.svg',
-                  width: 24,
-                  height: 24,
-                  colorFilter: const ColorFilter.mode(
-                    Colors.black,
-                    BlendMode.srcIn,
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const CompareScreen(),
-                    ),
-                  );
-                },
-              ),
+              // IconButton(
+              //   icon: SvgPicture.asset(
+              //     'assets/images/icons/compare.svg',
+              //     width: 24,
+              //     height: 24,
+              //     colorFilter: const ColorFilter.mode(
+              //       Colors.black,
+              //       BlendMode.srcIn,
+              //     ),
+              //   ),
+              //   onPressed: () {
+              //     Navigator.push(
+              //       context,
+              //       MaterialPageRoute(
+              //         builder: (context) => const CompareScreen(),
+              //       ),
+              //     );
+              //   },
+              // ),
               if (_compareCount > 0)
                 Positioned(
                   right: isRtl ? null : 6,

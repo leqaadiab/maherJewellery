@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
-import 'package:martfury/src/theme/app_fonts.dart';
-import 'package:martfury/src/theme/app_colors.dart';
-import 'package:martfury/src/service/product_service.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:martfury/src/service/product_service.dart';
+import 'package:martfury/src/theme/app_colors.dart';
+import 'package:martfury/src/theme/app_fonts.dart';
 
 class FilterScreen extends StatefulWidget {
   final int? categoryId;
@@ -15,28 +15,61 @@ class FilterScreen extends StatefulWidget {
 }
 
 class _FilterScreenState extends State<FilterScreen> {
+  // Price
   RangeValues _priceRange = const RangeValues(0, 0);
+  double _maxPrice = 5000.0;
 
+  // Loading + data
   bool _isLoadingFilters = true;
   String? _filtersError;
   Map<String, dynamic> _filterData = {};
   final ProductService _productService = ProductService();
   final Map<String, List<String>> _selectedFilters = {};
 
+  // Colors & Stones
+  List<Map<String, dynamic>> _colors = [];
+  List<Map<String, dynamic>> _stones = [];
+  int? _selectedColorId;
+  int? _selectedStoneId;
+
+  // ScrollControllers (fix Scrollbar assertion)
+  late final ScrollController _colorsScrollController;
+  late final ScrollController _stonesScrollController;
+
+  // UI state
   final Map<String, bool> _expandedSections = {};
-  double _maxPrice = 5000.0;
   int? _selectedCategoryId;
 
   @override
   void initState() {
     super.initState();
     _selectedCategoryId = widget.categoryId;
+    _colorsScrollController = ScrollController();
+    _stonesScrollController = ScrollController();
+
     _fetchFilterData();
+    _fetchColorsAndStones();
   }
 
   @override
   void dispose() {
+    _colorsScrollController.dispose();
+    _stonesScrollController.dispose();
     super.dispose();
+  }
+
+  Future<void> _fetchColorsAndStones() async {
+    try {
+      final colors = await _productService.getColors();
+      final stones = await _productService.getStones();
+      if (!mounted) return;
+      setState(() {
+        _colors = colors;
+        _stones = stones;
+      });
+    } catch (_) {
+      // يمكن إظهار تنبيه بسيط إن رغبت
+    }
   }
 
   Future<void> _fetchFilterData() async {
@@ -45,39 +78,44 @@ class _FilterScreenState extends State<FilterScreen> {
         _isLoadingFilters = true;
         _filtersError = null;
       });
-      final filters = await _productService.getFilters(_selectedCategoryId);
 
-      if (mounted) {
-        setState(() {
-          _filterData = filters;
-          final rawMaxPrice = _filterData['max_price'];
-          if (rawMaxPrice is num) {
-            _maxPrice = rawMaxPrice.toDouble();
-          }
-          _priceRange = RangeValues(
-            _priceRange.start.clamp(0, _maxPrice),
-            _maxPrice,
-          );
-          _isLoadingFilters = false;
-        });
-      }
+      final filters = await _productService.getFilters(_selectedCategoryId);
+      if (!mounted) return;
+
+      final Map<String, dynamic> safe =
+          filters is Map<String, dynamic> ? filters : <String, dynamic>{};
+
+      setState(() {
+        _filterData = safe;
+
+        final rawMaxPrice = _filterData['max_price'];
+        if (rawMaxPrice is num) {
+          _maxPrice = rawMaxPrice.toDouble();
+        } else {
+          _maxPrice = 5000.0;
+        }
+
+        _priceRange = RangeValues(
+          _priceRange.start.clamp(0, _maxPrice),
+          _maxPrice,
+        );
+
+        _isLoadingFilters = false;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _filtersError = e.toString();
-          _isLoadingFilters = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _filtersError = e.toString();
+        _isLoadingFilters = false;
+        _filterData = <String, dynamic>{};
+      });
     }
   }
 
   void _handleBrandSelection(String brandId) {
     setState(() {
       const filterKey = 'brands';
-      if (!_selectedFilters.containsKey(filterKey)) {
-        _selectedFilters[filterKey] = [];
-      }
-
+      _selectedFilters.putIfAbsent(filterKey, () => []);
       if (_selectedFilters[filterKey]!.contains(brandId)) {
         _selectedFilters[filterKey]!.remove(brandId);
         if (_selectedFilters[filterKey]!.isEmpty) {
@@ -92,10 +130,7 @@ class _FilterScreenState extends State<FilterScreen> {
   void _handleTagSelection(String tagId) {
     setState(() {
       const filterKey = 'tags';
-      if (!_selectedFilters.containsKey(filterKey)) {
-        _selectedFilters[filterKey] = [];
-      }
-
+      _selectedFilters.putIfAbsent(filterKey, () => []);
       if (_selectedFilters[filterKey]!.contains(tagId)) {
         _selectedFilters[filterKey]!.remove(tagId);
         if (_selectedFilters[filterKey]!.isEmpty) {
@@ -112,11 +147,8 @@ class _FilterScreenState extends State<FilterScreen> {
     String attributeValueId,
   ) {
     setState(() {
-      final String filterKey = 'attr_set_$attributeSetKey';
-      if (!_selectedFilters.containsKey(filterKey)) {
-        _selectedFilters[filterKey] = [];
-      }
-
+      final filterKey = 'attr_set_$attributeSetKey';
+      _selectedFilters.putIfAbsent(filterKey, () => []);
       if (_selectedFilters[filterKey]!.contains(attributeValueId)) {
         _selectedFilters[filterKey]!.remove(attributeValueId);
         if (_selectedFilters[filterKey]!.isEmpty) {
@@ -136,7 +168,7 @@ class _FilterScreenState extends State<FilterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    List<Widget> filterSections = [];
+    final List<Widget> filterSections = [];
 
     if (_isLoadingFilters) {
       filterSections.addAll(_buildLoadingState());
@@ -148,6 +180,7 @@ class _FilterScreenState extends State<FilterScreen> {
         ),
       );
     } else {
+      // === By Category ===
       if (_filterData.containsKey('categories') &&
           _filterData['categories'] is List &&
           (_filterData['categories'] as List).isNotEmpty) {
@@ -162,7 +195,7 @@ class _FilterScreenState extends State<FilterScreen> {
                 color: AppColors.getSurfaceColor(context),
               ),
               child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
+                child: DropdownButton<String?>(
                   isExpanded: true,
                   value: _selectedCategoryId?.toString(),
                   hint: Text(
@@ -172,8 +205,8 @@ class _FilterScreenState extends State<FilterScreen> {
                       fontSize: 14,
                     ),
                   ),
-                  items: [
-                    DropdownMenuItem<String>(
+                  items: <DropdownMenuItem<String?>>[
+                    DropdownMenuItem<String?>(
                       value: null,
                       child: Text(
                         'All Categories',
@@ -183,38 +216,41 @@ class _FilterScreenState extends State<FilterScreen> {
                         ),
                       ),
                     ),
-                    ...(_filterData['categories'] as List<dynamic>).map((
-                      category,
-                    ) {
-                      final String name =
-                          category['name']?.toString() ?? 'Unnamed Category';
-                      final String id = category['id']?.toString() ?? '';
-                      if (id.isEmpty) return null;
-
-                      return DropdownMenuItem<String>(
-                        value: id,
-                        child: Text(
-                          name,
-                          style: kAppTextStyle(
-                            fontSize: 14,
-                            color: AppColors.getPrimaryTextColor(context),
-                          ),
-                        ),
-                      );
-                    }).whereType<DropdownMenuItem<String>>(),
+                    ...(_filterData['categories'] as List<dynamic>)
+                        .map<DropdownMenuItem<String?>>((category) {
+                          final String name =
+                              category['name']?.toString() ??
+                              'Unnamed Category';
+                          final String id = category['id']?.toString() ?? '';
+                          if (id.isEmpty) {
+                            return const DropdownMenuItem(
+                              value: null,
+                              child: SizedBox.shrink(),
+                            );
+                          }
+                          return DropdownMenuItem<String?>(
+                            value: id,
+                            child: Text(
+                              name,
+                              style: kAppTextStyle(
+                                fontSize: 14,
+                                color: AppColors.getPrimaryTextColor(context),
+                              ),
+                            ),
+                          );
+                        })
+                        .toList(),
                   ],
                   onChanged: (String? value) {
                     setState(() {
-                      if (value == null) {
+                      if (value == null || value.isEmpty) {
                         _selectedFilters.remove('categories');
+                        _selectedCategoryId = null;
                       } else {
                         _selectedFilters['categories'] = [value];
+                        _selectedCategoryId = int.tryParse(value);
                       }
                     });
-
-                    _selectedCategoryId =
-                        value != null ? int.parse(value) : null;
-
                     _fetchFilterData();
                   },
                 ),
@@ -224,88 +260,43 @@ class _FilterScreenState extends State<FilterScreen> {
         );
       }
 
-      if (_filterData.containsKey('brands') &&
-          _filterData['brands'] is List &&
-          (_filterData['brands'] as List).isNotEmpty) {
-        filterSections.add(
-          _buildSection(
-            'By Brand',
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children:
-                  (_filterData['brands'] as List<dynamic>).map<Widget>((brand) {
-                    final String name =
-                        brand['name']?.toString() ?? 'Unnamed Brand';
-                    final int id = brand['id'];
-
-                    final bool isSelected =
-                        _selectedFilters['brands']?.contains(id.toString()) ??
-                        widget.brandId == id;
-                    return _buildChip(
-                      name,
-                      isSelected,
-                      (String chipLabel) =>
-                          _handleBrandSelection(id.toString()),
-                    );
-                  }).toList(),
-            ),
-          ),
-        );
-      } else {
-        filterSections.add(
-          _buildSection(
-            'By Brand',
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8.0),
-              child: Text('No brands available.'),
-            ),
-          ),
-        );
-      }
-
+      // === Colors (radio) ===
       filterSections.add(
         _buildSection(
-          'By Price',
-          Column(
-            children: [
-              RangeSlider(
-                values: _priceRange,
-                min: 0,
-                max: _maxPrice,
-                activeColor: AppColors.primary,
-                inactiveColor: AppColors.getBorderColor(context),
-                onChanged: (RangeValues values) {
-                  setState(() {
-                    _priceRange = values;
-                  });
-                },
+          'Colors',
+          _colors.isEmpty
+              ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8.0),
+                child: Text('No colors available.'),
+              )
+              : _buildRadioList(
+                items: _colors,
+                selectedId: _selectedColorId,
+                onChanged: (val) => setState(() => _selectedColorId = val),
+                controller: _colorsScrollController, // 👈 مهم
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      '\$${_priceRange.start.toInt()}',
-                      style: kAppTextStyle(
-                        color: AppColors.getSecondaryTextColor(context),
-                      ),
-                    ),
-                    Text(
-                      '\$${_priceRange.end.toInt()}',
-                      style: kAppTextStyle(
-                        color: AppColors.getSecondaryTextColor(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
         ),
       );
 
+      // === Stones (radio) ===
+      filterSections.add(
+        _buildSection(
+          'Stones',
+          _stones.isEmpty
+              ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8.0),
+                child: Text('No stones available.'),
+              )
+              : _buildRadioList(
+                items: _stones,
+                selectedId: _selectedStoneId,
+                onChanged: (val) => setState(() => _selectedStoneId = val),
+                controller: _stonesScrollController, // 👈 مهم
+              ),
+        ),
+      );
+
+      // === Tags ===
       if (_filterData.containsKey('tags') &&
           _filterData['tags'] is List &&
           (_filterData['tags'] as List).isNotEmpty) {
@@ -326,7 +317,7 @@ class _FilterScreenState extends State<FilterScreen> {
                     return _buildChip(
                       name,
                       isSelected,
-                      (String chipLabel) => _handleTagSelection(slug),
+                      (String _) => _handleTagSelection(slug),
                     );
                   }).toList(),
             ),
@@ -334,9 +325,10 @@ class _FilterScreenState extends State<FilterScreen> {
         );
       }
 
+      // === Attributes ===
       if (_filterData.containsKey('attributes') &&
           _filterData['attributes'] is List) {
-        for (var attributeSet in (_filterData['attributes'] as List<dynamic>)) {
+        for (final attributeSet in (_filterData['attributes'] as List)) {
           final String sectionTitle =
               attributeSet['title']?.toString() ?? 'Unknown Attribute';
           final String attributeSetKey =
@@ -359,7 +351,6 @@ class _FilterScreenState extends State<FilterScreen> {
                             attrValue['title']?.toString() ?? 'Unnamed';
                         final String valueId =
                             attrValue['slug']?.toString() ?? '';
-
                         if (valueId.isEmpty) return const SizedBox.shrink();
 
                         final String filterMapKey = 'attr_set_$attributeSetKey';
@@ -370,7 +361,7 @@ class _FilterScreenState extends State<FilterScreen> {
                         return _buildChip(
                           valueName,
                           isSelected,
-                          (String chipLabel) => _handleAttributeSetSelection(
+                          (String _) => _handleAttributeSetSelection(
                             attributeSetKey,
                             valueId,
                           ),
@@ -429,9 +420,7 @@ class _FilterScreenState extends State<FilterScreen> {
               color: AppColors.getSurfaceColor(context),
               boxShadow: [
                 BoxShadow(
-                  color: AppColors.getBorderColor(
-                    context,
-                  ).withValues(alpha: 0.3),
+                  color: AppColors.getBorderColor(context).withOpacity(0.3),
                   spreadRadius: 1,
                   blurRadius: 4,
                   offset: const Offset(0, -1),
@@ -446,6 +435,8 @@ class _FilterScreenState extends State<FilterScreen> {
                       setState(() {
                         _selectedFilters.clear();
                         _priceRange = RangeValues(0, _maxPrice);
+                        _selectedColorId = null;
+                        _selectedStoneId = null;
                       });
                     },
                     style: OutlinedButton.styleFrom(
@@ -476,8 +467,19 @@ class _FilterScreenState extends State<FilterScreen> {
                       final Map<String, dynamic> appliedFilters = Map.from(
                         _selectedFilters,
                       );
-                      appliedFilters['min_price'] = _priceRange.start;
-                      appliedFilters['max_price'] = _priceRange.end;
+
+                      if (_selectedColorId != null) {
+                        appliedFilters['colorId'] = _selectedColorId;
+                      } else {
+                        appliedFilters.remove('colorId');
+                      }
+
+                      if (_selectedStoneId != null) {
+                        appliedFilters['stoneId'] = _selectedStoneId;
+                      } else {
+                        appliedFilters.remove('stoneId');
+                      }
+
                       Navigator.pop(context, appliedFilters);
                     },
                     style: ElevatedButton.styleFrom(
@@ -563,9 +565,7 @@ class _FilterScreenState extends State<FilterScreen> {
         ),
       ),
       selected: isSelected,
-      onSelected: (bool selected) {
-        onSelected(label);
-      },
+      onSelected: (bool selected) => onSelected(label),
       backgroundColor: AppColors.getSurfaceColor(context),
       selectedColor: Colors.transparent,
       shape: RoundedRectangleBorder(
@@ -582,6 +582,56 @@ class _FilterScreenState extends State<FilterScreen> {
     );
   }
 
+  /// قائمة راديو للّون/الحجر مع Scrollbar له نفس الـ controller
+  Widget _buildRadioList({
+    required List<Map<String, dynamic>> items,
+    required int? selectedId,
+    required ValueChanged<int?> onChanged,
+    required ScrollController controller,
+    double maxHeight = 280,
+  }) {
+    return Container(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.getBorderColor(context)),
+        borderRadius: BorderRadius.circular(8),
+        color: AppColors.getSurfaceColor(context),
+      ),
+      child: Scrollbar(
+        controller: controller, // 👈 مهم
+        thumbVisibility: true,
+        child: ListView(
+          controller: controller, // 👈 مهم
+          shrinkWrap: true,
+          children: [
+            RadioListTile<int?>(
+              value: null,
+              groupValue: selectedId,
+              onChanged: onChanged,
+              title: Text('All', style: kAppTextStyle(fontSize: 14)),
+              dense: true,
+              visualDensity: VisualDensity.compact,
+            ),
+            ...items.map((m) {
+              final int? id = m['id'] as int?;
+              final String name = (m['nameEn'] ?? m['name'] ?? '').toString();
+              if (id == null) return const SizedBox.shrink();
+              return RadioListTile<int?>(
+                value: id,
+                groupValue: selectedId,
+                onChanged: onChanged,
+                title: Text(name, style: kAppTextStyle(fontSize: 14)),
+                dense: true,
+                visualDensity: VisualDensity.compact,
+              );
+            }).whereType<Widget>(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ===== Skeletons =====
   List<Widget> _buildLoadingState() {
     return [
       _buildCategorySkeletonSection(),
@@ -589,7 +639,7 @@ class _FilterScreenState extends State<FilterScreen> {
       _buildPriceSkeletonSection(),
       _buildTagSkeletonSection(),
       _buildAttributeSkeletonSection(),
-      _buildAttributeSkeletonSection(), // Second attribute section
+      _buildAttributeSkeletonSection(),
     ];
   }
 
@@ -635,10 +685,7 @@ class _FilterScreenState extends State<FilterScreen> {
       Wrap(
         spacing: 8,
         runSpacing: 8,
-        children: List.generate(
-          6, // Show 6 skeleton chips
-          (index) => _buildChipSkeleton(index),
-        ),
+        children: List.generate(6, (index) => _buildChipSkeleton(index)),
       ),
     );
   }
@@ -648,13 +695,11 @@ class _FilterScreenState extends State<FilterScreen> {
       'By Price',
       Column(
         children: [
-          // Slider skeleton
           Container(
             height: 40,
             margin: const EdgeInsets.symmetric(horizontal: 16),
             child: Stack(
               children: [
-                // Slider track
                 Positioned(
                   top: 18,
                   left: 0,
@@ -667,7 +712,6 @@ class _FilterScreenState extends State<FilterScreen> {
                     ),
                   ),
                 ),
-                // Slider thumbs
                 Positioned(
                   top: 12,
                   left: 20,
@@ -695,7 +739,6 @@ class _FilterScreenState extends State<FilterScreen> {
               ],
             ),
           ),
-          // Price labels skeleton
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
@@ -731,10 +774,7 @@ class _FilterScreenState extends State<FilterScreen> {
       Wrap(
         spacing: 8,
         runSpacing: 8,
-        children: List.generate(
-          4, // Show 4 skeleton chips
-          (index) => _buildChipSkeleton(index),
-        ),
+        children: List.generate(4, (index) => _buildChipSkeleton(index)),
       ),
     );
   }
@@ -745,10 +785,7 @@ class _FilterScreenState extends State<FilterScreen> {
       Wrap(
         spacing: 8,
         runSpacing: 8,
-        children: List.generate(
-          5, // Show 5 skeleton chips
-          (index) => _buildChipSkeleton(index),
-        ),
+        children: List.generate(5, (index) => _buildChipSkeleton(index)),
       ),
     );
   }
@@ -791,7 +828,6 @@ class _FilterScreenState extends State<FilterScreen> {
   }
 
   Widget _buildChipSkeleton(int index) {
-    // Create varied widths for more realistic skeleton
     final widths = [50.0, 70.0, 60.0, 80.0, 55.0, 65.0];
     final width = widths[index % widths.length];
 

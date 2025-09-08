@@ -245,7 +245,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                     if (Directionality.of(context) == ui.TextDirection.rtl) ...[
                       Expanded(
                         child: Padding(
-                          padding: const EdgeInsets.only(left: 10),
+                          padding: const EdgeInsets.only(left: 10, right: 10),
                           child: Text(
                             'common.search_placeholder'.tr(),
                             style: kAppTextStyle(

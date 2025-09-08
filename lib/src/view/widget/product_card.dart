@@ -107,9 +107,9 @@ class ProductCard extends StatelessWidget {
                     ),
                   ),
                   // Price section
-                  Column(
+                  Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
                         displayPrice,
@@ -125,7 +125,7 @@ class ProductCard extends StatelessWidget {
                         Text(
                           displayOriginalPrice,
                           style: kAppTextStyle(
-                            fontSize: 12,
+                            fontSize: 16,
                             decoration: TextDecoration.lineThrough,
                             color: AppColors.originalPriceColor,
                           ),

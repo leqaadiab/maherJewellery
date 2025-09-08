@@ -16,6 +16,26 @@ class ProductService extends BaseService {
   final UserService _userService = UserService();
   static const String _recentlyViewedKey = 'recently_viewed_products';
   static const int _maxRecentlyViewed = 20;
+  // ===== Debug helpers =====
+  static const bool kApiDebug = true; // طفّي/شغّل اللوجز
+
+  void apiLog(String msg) {
+    if (kApiDebug) debugPrint('[API] $msg');
+  }
+
+  String prettyJson(Object? o) {
+    try {
+      return const JsonEncoder.withIndent('  ').convert(o);
+    } catch (_) {
+      return o.toString();
+    }
+  }
+
+  String shortJson(Object? o, {int max = 320}) {
+    final s = prettyJson(o);
+    return s.length > max ? s.substring(0, max) + '…' : s;
+  }
+
   Map<String, dynamic> _mapCommentToReviewJson(
     Map<String, dynamic> item, {
     String? fallbackUserName, // optional: pass current user's name if you want
@@ -136,6 +156,38 @@ class ProductService extends BaseService {
     }
   }
 
+  static final Map<int, Map<String, num>> _ratingCache =
+      {}; // { id: {avg, count} }
+
+  Future<Map<String, num>?> getRatingForProductCached(int id) async {
+    if (_ratingCache.containsKey(id)) return _ratingCache[id];
+
+    // استخدم دالة الريفيوز الحالية
+    final resp = await getProductReviewsByProductId(id);
+    final List reviews = (resp['reviews'] is List) ? resp['reviews'] : const [];
+
+    if (reviews.isEmpty) {
+      _ratingCache[id] = const {'avg': 0.0, 'count': 0};
+      return _ratingCache[id];
+    }
+
+    double total = 0;
+    for (final r in reviews) {
+      if (r is Map<String, dynamic>) {
+        final v = r['rating'] ?? r['star'] ?? 0;
+        total += (v is num) ? v.toDouble() : (double.tryParse('$v') ?? 0.0);
+      }
+    }
+    final avg = total / reviews.length;
+    _ratingCache[id] = {'avg': avg, 'count': reviews.length};
+    return _ratingCache[id];
+  }
+
+  // اختياري: نحدث الكاش بعد إرسال تقييم جديد من شاشة التفاصيل
+  void upsertRatingInCache(int productId, double avg, int count) {
+    _ratingCache[productId] = {'avg': avg, 'count': count};
+  }
+
   List<String> _normalizeImages(dynamic imagesField, {String? fallbackImage}) {
     final List<String> out = [];
     try {
@@ -155,6 +207,16 @@ class ProductService extends BaseService {
   }
 
   Map<String, dynamic> _mapMaherItemToProductJson(Map<String, dynamic> item) {
+    double _toDouble(dynamic v) {
+      if (v is num) return v.toDouble();
+      return double.tryParse(v?.toString() ?? '') ?? 0.0;
+    }
+
+    int _toInt(dynamic v) {
+      if (v is num) return v.toInt();
+      return int.tryParse(v?.toString() ?? '') ?? 0;
+    }
+
     final String mainImage = _toAbsolute(item['image']?.toString());
     final images = _normalizeImages(item['images'], fallbackImage: mainImage);
 
@@ -172,6 +234,22 @@ class ProductService extends BaseService {
 
     final String slug =
         (item['slug']?.toString() ?? item['id']?.toString() ?? '');
+
+    // ⬅️ جديد: حاول تقرأ أي مفاتيح تقييم متاحة
+    final double reviewsAvg = _toDouble(
+      item['reviews_avg'] ??
+          item['reviewsAvg'] ??
+          item['rating'] ??
+          item['average_rating'] ??
+          item['avg_rating'],
+    );
+    final int reviewsCount = _toInt(
+      item['reviews_count'] ??
+          item['reviewsCount'] ??
+          item['rating_count'] ??
+          item['comments_count'] ??
+          item['reviews'],
+    );
 
     return {
       'id': item['id'],
@@ -191,8 +269,9 @@ class ProductService extends BaseService {
       'price_formatted': price.toStringAsFixed(2),
       'original_price': null,
       'original_price_formatted': '',
-      'reviews_avg': 0.0,
-      'reviews_count': 0,
+      // ⬅️ استخدم القيم المقروءة إن وجدت، وإلا تبقى صفر
+      'reviews_avg': reviewsAvg,
+      'reviews_count': reviewsCount,
       'image_url': images.isNotEmpty ? images.first : mainImage,
       'image_with_sizes': {
         'small': images,
@@ -257,14 +336,55 @@ class ProductService extends BaseService {
     int limit = 10,
   }) async {
     final endpoint = '${ApiPaths.productsSearch}?limit=$limit&page=$page';
+
+    // 🔧 فلترة أي مفاتيح غير مدعومة في /api/products/search
+    Map<String, dynamic> _sanitize(Map<String, dynamic> src) {
+      final m = Map<String, dynamic>.from(src);
+
+      // ممنوعين هنا: فلترة محلية فقط في الكاتيجوري
+      m.remove('colorId');
+      m.remove('stoneId');
+
+      // شيل nulls و Lists فاضية
+      m.removeWhere((k, v) => v == null || (v is List && v.isEmpty));
+
+      // لو القيم جاية Strings حوّلها لأرقام لو لازمة (brands / categories)
+      for (final key in ['brands', 'categories']) {
+        if (m[key] is List) {
+          m[key] =
+              (m[key] as List)
+                  .map((e) => (e is int) ? e : int.tryParse('$e'))
+                  .whereType<int>()
+                  .toList();
+        }
+      }
+
+      // min/max لازم يكونوا أرقام
+      if (m['min_price'] != null) {
+        m['min_price'] =
+            (m['min_price'] is num)
+                ? m['min_price']
+                : double.tryParse('${m['min_price']}');
+      }
+      if (m['max_price'] != null) {
+        m['max_price'] =
+            (m['max_price'] is num)
+                ? m['max_price']
+                : double.tryParse('${m['max_price']}');
+      }
+
+      return m;
+    }
+
     final Map<String, dynamic> body = {};
-    if (filter != null && filter.isNotEmpty) body.addAll(filter);
+    if (filter != null && filter.isNotEmpty) body.addAll(_sanitize(filter));
     if (order != null && order.isNotEmpty) {
       body['sort'] = order;
       body['sort-by'] = order;
     }
 
     final raw = await post(endpoint, body);
+    // ... (باقي الدالة كما هي)
 
     final data = (raw['data'] ?? {}) as Map<String, dynamic>;
     final items = List<Map<String, dynamic>>.from(data['items'] ?? []);
@@ -664,29 +784,52 @@ class ProductService extends BaseService {
   }
 
   // -------------------- Filters/Category --------------------
-  Future<Map<String, dynamic>> getFilters(int? categoryId) async {
-    String endpoint = '/api/v1/ecommerce/filters';
-    if (categoryId != null) endpoint += '?category=$categoryId';
-    final response = await get(endpoint);
-    return response['data'];
-  }
+  // Future<Map<String, dynamic>> getFilters(int? categoryId) async {
+  //   String endpoint = '/api/v1/ecommerce/filters';
+  //   if (categoryId != null) endpoint += '?category=$categoryId';
+  //   final response = await get(endpoint);
+  //   return response['data'];
+  // }
 
   Future<Map<String, dynamic>> getProductsByCategorySlug({
     required String slug,
-    String? parentSlug, // نجربه كـ fallback
+    String? parentSlug,
     int page = 1,
     int limit = 12,
-    String? order, // لو backend بيدعم ترتيب معين
+    String? order,
+    int? colorId,
+    int? stoneId,
+    double? minPrice,
+    double? maxPrice,
+    String? sortCol, // ⬅️ جديد
+    String? sortType, // ⬅️ جديد
   }) async {
     Future<Map<String, dynamic>> _hit(String s) async {
-      final endpoint =
-          '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(s)}'
-      // لو backend يدعم order كـ query param فعلياً، فعّله هنا:
-      // + (order != null ? '&order=${Uri.encodeComponent(order)}' : '');
-      ;
+      final endpoint = StringBuffer(
+        '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(s)}',
+      );
 
-      // ✅ نفس سلوك الموقع: POST مع querystring فقط
-      final res = await post(endpoint, {}); // body فاضي
+      // ⬇️ لو فيه sorting ضيفه في الـ query string
+      if (sortCol != null && sortCol.isNotEmpty && sortType != null) {
+        endpoint.write('&sortCol=$sortCol&sortType=$sortType');
+      }
+
+      final Map<String, dynamic> payload = {'available': true};
+      if (colorId != null) payload['colorsId'] = colorId;
+      if (stoneId != null) payload['stones'] = stoneId;
+      if (minPrice != null) {
+        payload['min_price'] = minPrice;
+        payload['minPrice'] = minPrice;
+      }
+      if (maxPrice != null) {
+        payload['max_price'] = maxPrice;
+        payload['maxPrice'] = maxPrice;
+      }
+
+      apiLog('POST $endpoint');
+      apiLog('payload = ${prettyJson(payload)}');
+
+      final res = await post(endpoint.toString(), payload);
 
       final data = (res['data'] as Map?) ?? const {};
       final list = (data['list'] as Map?) ?? const {};
@@ -696,10 +839,9 @@ class ProductService extends BaseService {
       final products =
           items
               .whereType<Map<String, dynamic>>()
-              .map(Product.fromJson)
+              .map((m) => Product.fromJson(_mapMaherItemToProductJson(m)))
               .toList();
 
-      // نرجع فورمات موحّد يتوافق مع ProductScreen
       return {
         'data': products,
         'meta': {
@@ -711,33 +853,103 @@ class ProductService extends BaseService {
       };
     }
 
-    // 1) slug كما هو
-    var out = await _hit(slug);
-    if ((out['data'] as List).isNotEmpty) return out;
-
-    // 2) حلول بديلة للـ slug (trim / lowercase) لو فيه مسافات/حروف كبيرة
-    final trimmed = slug.trim();
-    if (trimmed != slug) {
-      out = await _hit(trimmed);
-      if ((out['data'] as List).isNotEmpty) return out;
-    }
-    final lower = trimmed.toLowerCase();
-    if (lower != trimmed) {
-      out = await _hit(lower);
-      if ((out['data'] as List).isNotEmpty) return out;
-    }
-
-    // 3) جرّب الأب لو متاح (زي صفحة Wedding بالموقع بتجيب Occasions)
-    if (parentSlug != null && parentSlug.isNotEmpty) {
-      out = await _hit(parentSlug);
-      if ((out['data'] as List).isNotEmpty) return out;
-    }
-
-    // النتيجة الفارغة
-    return out;
+    return await _hit(slug);
   }
 
+  // Future<Map<String, dynamic>> getProductsByCategorySlug({
+  //   required String slug,
+  //   String? parentSlug, // نجربه كـ fallback
+  //   int page = 1,
+  //   int limit = 12,
+  //   String? order, // لو backend بيدعم ترتيب معين
+  // }) async {
+  //   Future<Map<String, dynamic>> _hit(String s) async {
+  //     final endpoint =
+  //         '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(s)}'
+  //     // لو backend يدعم order كـ query param فعلياً، فعّله هنا:
+  //     // + (order != null ? '&order=${Uri.encodeComponent(order)}' : '');
+  //     ;
+  //
+  //     // ✅ نفس سلوك الموقع: POST مع querystring فقط
+  //     final res = await post(endpoint, {}); // body فاضي
+  //
+  //     final data = (res['data'] as Map?) ?? const {};
+  //     final list = (data['list'] as Map?) ?? const {};
+  //     final items = (list['items'] as List?) ?? const [];
+  //     final meta = (list['meta'] as Map?) ?? const {};
+  //
+  //     final products =
+  //         items
+  //             .whereType<Map<String, dynamic>>()
+  //             .map(Product.fromJson)
+  //             .toList();
+  //
+  //     // نرجع فورمات موحّد يتوافق مع ProductScreen
+  //     return {
+  //       'data': products,
+  //       'meta': {
+  //         'totalItems': meta['totalItems'] ?? products.length,
+  //         'itemsPerPage': meta['itemsPerPage'] ?? limit,
+  //         'totalPages': meta['totalPages'] ?? 1,
+  //         'currentPage': meta['currentPage'] ?? page,
+  //       },
+  //     };
+  //   }
+  //
+  //   // 1) slug كما هو
+  //   var out = await _hit(slug);
+  //   if ((out['data'] as List).isNotEmpty) return out;
+  //
+  //   // 2) حلول بديلة للـ slug (trim / lowercase) لو فيه مسافات/حروف كبيرة
+  //   final trimmed = slug.trim();
+  //   if (trimmed != slug) {
+  //     out = await _hit(trimmed);
+  //     if ((out['data'] as List).isNotEmpty) return out;
+  //   }
+  //   final lower = trimmed.toLowerCase();
+  //   if (lower != trimmed) {
+  //     out = await _hit(lower);
+  //     if ((out['data'] as List).isNotEmpty) return out;
+  //   }
+  //
+  //   // 3) جرّب الأب لو متاح (زي صفحة Wedding بالموقع بتجيب Occasions)
+  //   if (parentSlug != null && parentSlug.isNotEmpty) {
+  //     out = await _hit(parentSlug);
+  //     if ((out['data'] as List).isNotEmpty) return out;
+  //   }
+  //
+  //   // النتيجة الفارغة
+  //   return out;
+  // }
+
   // -------------------- Colors & Stones (filter sources) --------------------
+  // -------------------- Filters/Category --------------------
+  Future<Map<String, dynamic>> getFilters(int? categoryId) async {
+    String endpoint = '/api/v1/ecommerce/filters';
+    if (categoryId != null) endpoint += '?category=$categoryId';
+
+    try {
+      final res = await get(endpoint);
+
+      // أحيانًا السيرفر يرجّع { data: {...} } وأحيانًا يرجّع List
+      // رجّع Map فقط، وإلا ارجع {} عشان الواجهة تتصرف.
+      dynamic raw = res;
+      if (res is Map && res['data'] != null) {
+        raw = res['data'];
+      }
+
+      if (raw is Map<String, dynamic>) {
+        return raw;
+      } else {
+        // لو ليسـت أو أي شكل تاني، ارجّع خريطة فاضية
+        return <String, dynamic>{};
+      }
+    } catch (e) {
+      debugPrint('getFilters error: $e');
+      return <String, dynamic>{};
+    }
+  }
+
   Future<List<Map<String, dynamic>>> getColors() async {
     final res = await get('/api/colors'); // GET
     final list =

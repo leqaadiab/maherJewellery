@@ -1,3 +1,4 @@
+// lib/src/view/screen/search_screen.dart
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -22,9 +23,16 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   final TextEditingController _searchController = TextEditingController();
   final ProductService _productService = ProductService();
+
   List<Product> _products = [];
   bool _isLoading = false;
   Timer? _debounce;
+
+  // Cache for ratings
+  final Map<int, double> _ratingAvg = {};
+  final Map<int, int> _ratingCount = {};
+
+  // Recent searches
   List<String> _recentSearches = [];
   static const String _recentSearchesKey = 'recent_searches';
   static const int _maxRecentSearches = 5;
@@ -44,87 +52,122 @@ class _SearchScreenState extends State<SearchScreen> {
     super.dispose();
   }
 
+  // ===== Recent searches persistence =====
   Future<void> _loadRecentSearches() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       _recentSearches = prefs.getStringList(_recentSearchesKey) ?? [];
     });
   }
 
   Future<void> _saveRecentSearch(String query) async {
-    if (query.trim().isEmpty) return;
-
+    final q = query.trim();
+    if (q.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      // Remove if already exists
-      _recentSearches.remove(query);
-      // Add to the beginning
-      _recentSearches.insert(0, query);
-      // Keep only the most recent searches
-      if (_recentSearches.length > _maxRecentSearches) {
-        _recentSearches = _recentSearches.sublist(0, _maxRecentSearches);
-      }
-    });
-    await prefs.setStringList(_recentSearchesKey, _recentSearches);
+
+    final list = [..._recentSearches];
+    list.remove(q);
+    list.insert(0, q);
+    final capped =
+        (list.length > _maxRecentSearches)
+            ? list.sublist(0, _maxRecentSearches)
+            : list;
+
+    if (!mounted) return;
+    setState(() => _recentSearches = capped);
+    await prefs.setStringList(_recentSearchesKey, capped);
   }
 
   Future<void> _clearRecentSearch(String query) async {
     final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _recentSearches.remove(query);
-    });
-    await prefs.setStringList(_recentSearchesKey, _recentSearches);
+    final list = [..._recentSearches]..remove(query);
+    if (!mounted) return;
+    setState(() => _recentSearches = list);
+    await prefs.setStringList(_recentSearchesKey, list);
   }
 
   Future<void> _clearAllRecentSearches() async {
     final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _recentSearches.clear();
-    });
+    if (!mounted) return;
+    setState(() => _recentSearches = []);
     await prefs.remove(_recentSearchesKey);
   }
 
+  // ===== Ratings hydration =====
+  Future<void> _hydrateRatings(List<Product> products) async {
+    final futures = <Future>[];
+    for (final p in products.take(12)) {
+      final id = p.id;
+      if (_ratingAvg.containsKey(id)) continue;
+
+      futures.add(
+        _productService.getRatingForProductCached(id).then((r) {
+          if (!mounted || r == null) return;
+          setState(() {
+            _ratingAvg[id] = (r['avg'] as num).toDouble();
+            _ratingCount[id] = (r['count'] as num).toInt();
+          });
+        }),
+      );
+    }
+    if (futures.isNotEmpty) {
+      await Future.wait(futures);
+    }
+  }
+
+  // ===== Search logic =====
   void _onSearchChanged() {
     if (_debounce?.isActive ?? false) _debounce!.cancel();
     _debounce = Timer(const Duration(milliseconds: 500), () {
-      if (_searchController.text.isNotEmpty) {
-        _searchProducts(_searchController.text);
+      final q = _searchController.text.trim();
+      if (q.isNotEmpty) {
+        _searchProducts(q);
       } else {
-        if (mounted) {
-          setState(() {
-            _products = [];
-          });
-        }
+        if (mounted) setState(() => _products = []);
       }
     });
   }
 
-  Future<void> _searchProducts(String query) async {
-    if (mounted) {
-      setState(() {
-        _isLoading = true;
-      });
+  Future<void> _searchProducts(String rawQuery) async {
+    final query = rawQuery.trim();
+    if (query.isEmpty) {
+      if (mounted) setState(() => _products = []);
+      return;
     }
 
-    // try {
-    //   final result = await _productService.searchProducts(query);
-    //   if (mounted) {
-    //     setState(() {
-    //       _products = result.map((e) => Product.fromJson(e)).toList();
-    //       _isLoading = false;
-    //     });
-    //     // Save the search query if we got results
-    //     if (_products.isNotEmpty) {
-    //       await _saveRecentSearch(query);
-    //     }
-    //   }
-    // } catch (e) {
-    //   if (mounted) {
-    //     setState(() {
-    //       _isLoading = false;
-    //     });
-    //   }
-    // }
+    if (mounted) setState(() => _isLoading = true);
+
+    try {
+      // يطابق الموقع: POST /api/products/search?limit=10&page=1  مع body { "name": query }
+      final res = await _productService.searchDashboardProducts(
+        filter: {'name': query},
+        page: 1,
+        limit: 10,
+      );
+
+      final List<Product> items = List<Product>.from(res['data'] as List);
+
+      if (!mounted) return;
+      setState(() {
+        _products = items;
+        _isLoading = false;
+      });
+
+      // Hydrate ratings for first batch (non-blocking)
+      // ignore: unawaited_futures
+      _hydrateRatings(items);
+
+      if (items.isNotEmpty) {
+        await _saveRecentSearch(query);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('حصل خطأ أثناء البحث: $e')));
+    }
   }
 
   void _onRecentSearchSelected(String query) {
@@ -132,6 +175,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _searchProducts(query);
   }
 
+  // ===== UI =====
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -146,7 +190,7 @@ class _SearchScreenState extends State<SearchScreen> {
         titleSpacing: 0,
         title: Container(
           height: 40,
-          margin: const EdgeInsets.only(right: 16),
+          margin: const EdgeInsets.symmetric(horizontal: 16),
           decoration: BoxDecoration(
             color: AppColors.getSurfaceColor(context),
             borderRadius: BorderRadius.circular(8),
@@ -154,7 +198,7 @@ class _SearchScreenState extends State<SearchScreen> {
           child: Row(
             children: [
               if (Directionality.of(context) == ui.TextDirection.rtl) ...[
-                // In RTL: text field first, then search button on the left
+                // RTL: TextField أولاً ثم زر البحث يسار
                 Expanded(
                   child: TextField(
                     controller: _searchController,
@@ -173,8 +217,15 @@ class _SearchScreenState extends State<SearchScreen> {
                       border: InputBorder.none,
                       focusedBorder: InputBorder.none,
                       enabledBorder: InputBorder.none,
-                      contentPadding: const EdgeInsets.only(left: 15),
+                      contentPadding: const EdgeInsets.only(
+                        left: 12,
+                        right: 12,
+                      ),
                     ),
+                    onSubmitted: (v) {
+                      final q = v.trim();
+                      if (q.isNotEmpty) _searchProducts(q);
+                    },
                   ),
                 ),
                 Container(
@@ -201,14 +252,13 @@ class _SearchScreenState extends State<SearchScreen> {
                       ),
                     ),
                     onPressed: () {
-                      if (_searchController.text.isNotEmpty) {
-                        _searchProducts(_searchController.text);
-                      }
+                      final q = _searchController.text.trim();
+                      if (q.isNotEmpty) _searchProducts(q);
                     },
                   ),
                 ),
               ] else ...[
-                // In LTR: text field first, then search button on the right
+                // LTR: TextField أولاً ثم زر البحث يمين
                 Expanded(
                   child: TextField(
                     controller: _searchController,
@@ -229,6 +279,10 @@ class _SearchScreenState extends State<SearchScreen> {
                       enabledBorder: InputBorder.none,
                       contentPadding: const EdgeInsets.only(left: 15),
                     ),
+                    onSubmitted: (v) {
+                      final q = v.trim();
+                      if (q.isNotEmpty) _searchProducts(q);
+                    },
                   ),
                 ),
                 Container(
@@ -255,9 +309,8 @@ class _SearchScreenState extends State<SearchScreen> {
                       ),
                     ),
                     onPressed: () {
-                      if (_searchController.text.isNotEmpty) {
-                        _searchProducts(_searchController.text);
-                      }
+                      final q = _searchController.text.trim();
+                      if (q.isNotEmpty) _searchProducts(q);
                     },
                   ),
                 ),
@@ -271,12 +324,10 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   Widget _buildBody() {
-    if (_isLoading) {
-      return _buildLoadingState();
-    }
+    if (_isLoading) return _buildLoadingState();
 
     if (_products.isEmpty) {
-      return _searchController.text.isEmpty
+      return _searchController.text.trim().isEmpty
           ? _buildInitialState()
           : _buildNoResultsState();
     }
@@ -305,11 +356,16 @@ class _SearchScreenState extends State<SearchScreen> {
               crossAxisCount: 2,
               crossAxisSpacing: 16,
               mainAxisSpacing: 16,
-              childAspectRatio: 0.7,
+              childAspectRatio: 0.67,
             ),
             itemCount: _products.length,
             itemBuilder: (context, index) {
               final product = _products[index];
+              final pid = product.id;
+
+              final ratingAvgFromCache = _ratingAvg[pid];
+              final ratingCountFromCache = _ratingCount[pid];
+
               return ProductCard(
                 imageUrl: product.getThumbnailUrl(),
                 title: product.name,
@@ -317,19 +373,50 @@ class _SearchScreenState extends State<SearchScreen> {
                 originalPrice: product.originalPrice ?? 0,
                 priceFormatted: product.priceFormatted,
                 originalPriceFormatted: product.originalPriceFormatted,
-                reviewsCount: product.reviewsCount,
-                rating: product.reviewsAvg,
+                // لا نعرض صف النجوم لو القيمة غير متاحة
+                rating:
+                    ratingAvgFromCache ??
+                    (product.reviewsAvg! > 0 ? product.reviewsAvg : null),
+                reviewsCount:
+                    ratingCountFromCache ??
+                    (product.reviewsCount > 0 ? product.reviewsCount : null),
                 seller: product.store?.name,
-                onTap: () {
-                  Navigator.push(
+                onTap: () async {
+                  // افتح التفاصيل
+                  final result = await Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder:
-                          (context) => ProductDetailScreen(
-                            product: {'slug': product.slug},
-                          ),
+                          (_) =>
+                              ProductDetailScreen(product: {'id': product.id}),
                     ),
                   );
+
+                  // لو رجع متوسط/عدد جديدين، حدّث الكاش والواجهة
+                  if (result is Map && result['pid'] == product.id) {
+                    final avg = (result['avg'] as num?)?.toDouble();
+                    final count = (result['count'] as num?)?.toInt();
+                    if (avg != null && count != null && mounted) {
+                      setState(() {
+                        _ratingAvg[product.id] = avg;
+                        _ratingCount[product.id] = count;
+                      });
+                    }
+                  } else {
+                    // أو هات القيم للكارت ده لو لسه مش موجودة
+                    if (!_ratingAvg.containsKey(product.id)) {
+                      final r = await _productService.getRatingForProductCached(
+                        product.id,
+                      );
+                      if (r != null && mounted) {
+                        setState(() {
+                          _ratingAvg[product.id] = (r['avg'] as num).toDouble();
+                          _ratingCount[product.id] =
+                              (r['count'] as num).toInt();
+                        });
+                      }
+                    }
+                  }
                 },
               );
             },
@@ -339,6 +426,7 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
+  // ===== States =====
   Widget _buildLoadingState() {
     return GridView.builder(
       padding: const EdgeInsets.all(16),
@@ -348,7 +436,7 @@ class _SearchScreenState extends State<SearchScreen> {
         mainAxisSpacing: 16,
         childAspectRatio: 0.7,
       ),
-      itemCount: 6, // Show 6 skeleton items
+      itemCount: 6,
       itemBuilder: (context, index) => _buildProductCardSkeleton(),
     );
   }

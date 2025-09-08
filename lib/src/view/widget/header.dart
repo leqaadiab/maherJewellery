@@ -273,6 +273,7 @@ class _HeaderState extends State<Header> {
                 },
                 child: Container(
                   height: 40,
+                  padding: const EdgeInsets.only(right: 12),
                   decoration: BoxDecoration(
                     color: AppColors.getSurfaceColor(context),
                     borderRadius: BorderRadius.circular(8),

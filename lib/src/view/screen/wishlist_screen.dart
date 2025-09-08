@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:martfury/src/service/cart_service.dart';
+import 'package:martfury/src/service/product_service.dart'; // ⬅️ جديد
 import 'package:martfury/src/service/wishlist_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
@@ -21,9 +22,15 @@ class WishlistScreen extends StatefulWidget {
 class WishlistScreenState extends State<WishlistScreen> {
   final WishlistService _wishlistService = WishlistService();
   final CartService _cartService = CartService();
+  final ProductService _productService = ProductService(); // ⬅️ جديد
 
   List<Map<String, dynamic>> _wishlistItems = [];
   bool _isLoading = true;
+
+  // كاش للتقييمات + guard لعدم تكرار الطلب
+  final Map<int, double> _ratingAvg = {};
+  final Map<int, int> _ratingCount = {};
+  final Set<int> _loadingRatings = <int>{};
 
   @override
   void initState() {
@@ -39,12 +46,11 @@ class WishlistScreenState extends State<WishlistScreen> {
     }
   }
 
-  // At the top of your Wishlist state:
+  // ======== Add to cart state ========
   final Set<String> _addingNow = <String>{};
   bool _isAdding(String pid) => _addingNow.contains(pid);
 
   Future<void> _addToCart(String productId) async {
-    // Guard: valid id and not already adding
     final id = int.tryParse(productId.trim());
     if (id == null || id <= 0) {
       _showSnackBar(
@@ -59,13 +65,11 @@ class WishlistScreenState extends State<WishlistScreen> {
 
     try {
       await _cartService.addToCart(productId: id, quantity: 1);
-      await _cartService
-          .syncBadgeWithServer(); // 👈 refresh badge count from server
-
+      await _cartService.syncBadgeWithServer();
       if (mounted) {
         _showSnackBar('wishlist.item_added_to_cart'.tr(), AppColors.success);
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         _showSnackBar(
           'wishlist.failed_to_add_item_to_cart'.tr(),
@@ -95,14 +99,71 @@ class WishlistScreenState extends State<WishlistScreen> {
               return Map<String, dynamic>.from(product);
             }).toList();
       });
+
+      // هيدرايت التقييمات لكل المنتجات الظاهرة
+      // ignore: unawaited_futures
+      _hydrateRatingsForAll();
     } catch (e) {
       if (kDebugMode) {
         print('Error loading wishlist: $e');
       }
       setState(() => _wishlistItems = []);
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _hydrateRatingsForAll() async {
+    final futures = <Future<void>>[];
+    for (final item in _wishlistItems) {
+      final pidStr = _getProductId(item);
+      final pid = int.tryParse(pidStr);
+      if (pid == null) continue;
+
+      if (_ratingAvg.containsKey(pid) && _ratingCount.containsKey(pid)) {
+        continue; // already cached
+      }
+      if (_loadingRatings.contains(pid)) continue;
+
+      // لو الداتا نفسها فيها avg/count صالحين، خزّنهم وخلاص
+      final data = _getProductData(item);
+      final modelAvg = _readNum(data['reviews_avg'] ?? data['reviewsAvg']);
+      final modelCount = _readInt(
+        data['reviews_count'] ?? data['reviewsCount'],
+      );
+      if ((modelAvg ?? 0) > 0 && (modelCount ?? 0) > 0) {
+        _ratingAvg[pid] = modelAvg!.toDouble();
+        _ratingCount[pid] = modelCount!;
+        continue;
+      }
+
+      _loadingRatings.add(pid);
+      futures.add(
+        _productService
+            .getRatingForProductCached(pid)
+            .then((r) {
+              if (!mounted || r == null) return;
+              setState(() {
+                _ratingAvg[pid] = (r['avg'] as num).toDouble();
+                _ratingCount[pid] = (r['count'] as num).toInt();
+              });
+            })
+            .whenComplete(() => _loadingRatings.remove(pid)),
+      );
+    }
+    if (futures.isNotEmpty) await Future.wait(futures);
+  }
+
+  num? _readNum(dynamic v) {
+    if (v == null) return null;
+    if (v is num) return v;
+    return num.tryParse(v.toString());
+  }
+
+  int? _readInt(dynamic v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    return int.tryParse(v.toString());
   }
 
   Future<void> _removeFromWishlist(
@@ -115,7 +176,6 @@ class WishlistScreenState extends State<WishlistScreen> {
         int.parse(wishlistItemId),
       );
       if (ok) {
-        // حدث القائمة محليًا بدل ما تعيد التحميل كله (أسرع + ناعم)
         setState(() {
           _wishlistItems.removeWhere(
             (e) => (_getWishlistItemId(e) == wishlistItemId),
@@ -135,7 +195,6 @@ class WishlistScreenState extends State<WishlistScreen> {
 
   void _showSnackBar(String message, Color backgroundColor) {
     if (!mounted) return;
-
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message, style: kAppTextStyle()),
@@ -144,7 +203,7 @@ class WishlistScreenState extends State<WishlistScreen> {
     );
   }
 
-  // ==================== Data Processing ====================
+  // ==================== Data helpers ====================
   Map<String, dynamic> _getProductData(Map<String, dynamic> wishlistItem) {
     return wishlistItem['productsId'] is Map<String, dynamic>
         ? wishlistItem['productsId'] as Map<String, dynamic>
@@ -154,32 +213,24 @@ class WishlistScreenState extends State<WishlistScreen> {
   String _getProductId(Map<String, dynamic> item) {
     final productData = _getProductData(item);
     final dynamic id = productData['id'];
-
     if (id == null) return '';
-    if (id is int) return id.toString();
     return id.toString();
   }
 
   String _getWishlistItemId(Map<String, dynamic> item) {
     final dynamic id = item['id'];
-
     if (id == null) return '';
-    if (id is int) return id.toString();
     return id.toString();
   }
 
   double _parsePrice(dynamic priceValue) {
     if (priceValue == null) return 0.0;
-
     try {
       if (priceValue is num) return priceValue.toDouble();
       if (priceValue is String) return double.tryParse(priceValue) ?? 0.0;
     } catch (e) {
-      if (kDebugMode) {
-        print('Error parsing price: $e');
-      }
+      if (kDebugMode) print('Error parsing price: $e');
     }
-
     return 0.0;
   }
 
@@ -191,27 +242,24 @@ class WishlistScreenState extends State<WishlistScreen> {
     final double parsedPrice = _parsePrice(originalPriceValue);
     final double currentPrice = _parsePrice(productData['price']);
 
-    return parsedPrice > 0 && parsedPrice != currentPrice ? parsedPrice : null;
+    return parsedPrice > 0 && (parsedPrice - currentPrice).abs() > 0.01
+        ? parsedPrice
+        : null;
   }
 
   List<String> _extractImages(dynamic imagesData) {
     if (imagesData == null) return [];
-
     try {
       List<String> filenames = [];
-
       if (imagesData is String) {
         final parsed = json.decode(imagesData) as List<dynamic>;
         filenames = parsed.map((e) => e.toString()).toList();
       } else if (imagesData is List) {
         filenames = imagesData.map((e) => e.toString()).toList();
       }
-
       return filenames.map(_buildImageUrl).toList();
     } catch (e) {
-      if (kDebugMode) {
-        print('Error parsing images: $e');
-      }
+      if (kDebugMode) print('Error parsing images: $e');
       return [];
     }
   }
@@ -222,12 +270,11 @@ class WishlistScreenState extends State<WishlistScreen> {
         imageFilename.startsWith('https://')) {
       return imageFilename;
     }
-
     const String baseUrl = 'https://maherjewellery.com.sa:4000';
     return '$baseUrl/uploads/${imageFilename.replaceAll('"', '').trim()}';
   }
 
-  // ==================== UI Components ====================
+  // ==================== UI ====================
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -269,9 +316,8 @@ class WishlistScreenState extends State<WishlistScreen> {
     );
   }
 
-  Widget _buildLoadingState() {
-    return const Center(child: CircularProgressIndicator());
-  }
+  Widget _buildLoadingState() =>
+      const Center(child: CircularProgressIndicator());
 
   Widget _buildEmptyState() {
     return LayoutBuilder(
@@ -321,7 +367,7 @@ class WishlistScreenState extends State<WishlistScreen> {
       padding: const EdgeInsets.all(16),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
-        childAspectRatio: 0.58,
+        childAspectRatio: 0.56,
         crossAxisSpacing: 16,
         mainAxisSpacing: 18,
       ),
@@ -346,6 +392,27 @@ class WishlistScreenState extends State<WishlistScreen> {
     final price = _parsePrice(productData['price']);
     final originalPrice = _parseOriginalPrice(productData);
 
+    // seller name (اختياري)
+    final seller =
+        (productData['store'] is Map)
+            ? productData['store']['name']?.toString()
+            : null;
+
+    // استخرج/اقرأ الـ rating & count
+    final pid = int.tryParse(productId);
+    final cachedAvg = (pid != null) ? _ratingAvg[pid] : null;
+    final cachedCount = (pid != null) ? _ratingCount[pid] : null;
+
+    final modelAvg = _readNum(
+      productData['reviews_avg'] ?? productData['reviewsAvg'],
+    );
+    final modelCount = _readInt(
+      productData['reviews_count'] ?? productData['reviewsCount'],
+    );
+
+    final double? ratingForCard = (cachedAvg ?? modelAvg)?.toDouble();
+    final int? countForCard = cachedCount ?? modelCount;
+
     return Column(
       children: [
         Expanded(
@@ -357,6 +424,16 @@ class WishlistScreenState extends State<WishlistScreen> {
             priceFormatted: productData['price_formatted']?.toString(),
             originalPriceFormatted:
                 productData['original_price_formatted']?.toString(),
+            seller: seller,
+            // مهم: لو 0 اعتبرها null عشان يخفي صف النجوم
+            rating:
+                (ratingForCard != null && ratingForCard > 0)
+                    ? ratingForCard
+                    : null,
+            reviewsCount:
+                (countForCard != null && countForCard > 0)
+                    ? countForCard
+                    : null,
             onTap: () => _navigateToProductDetail(productData),
           ),
         ),
@@ -366,12 +443,12 @@ class WishlistScreenState extends State<WishlistScreen> {
     );
   }
 
-  void _navigateToProductDetail(Map<String, dynamic> productData) {
+  void _navigateToProductDetail(Map<String, dynamic> productData) async {
     final slug =
         productData['slug']?.toString() ?? productData['id']?.toString() ?? '';
     if (slug.isEmpty) return;
 
-    Navigator.push(
+    final result = await Navigator.push(
       context,
       MaterialPageRoute(
         builder:
@@ -380,6 +457,36 @@ class WishlistScreenState extends State<WishlistScreen> {
             ),
       ),
     );
+
+    // لو رجعنا بتقييمات محدثة أو حتى بدونها: اعمل هيدرايت للمنتج ده
+    final pid =
+        (productData['id'] is int)
+            ? productData['id'] as int
+            : int.tryParse('${productData['id']}');
+    if (pid != null) {
+      if (result is Map && result['pid'] == pid && mounted) {
+        final avg = (result['avg'] as num?)?.toDouble();
+        final count = (result['count'] as num?)?.toInt();
+        if (avg != null && count != null) {
+          setState(() {
+            _ratingAvg[pid] = avg;
+            _ratingCount[pid] = count;
+          });
+          return;
+        }
+      }
+      if (!_loadingRatings.contains(pid)) {
+        _loadingRatings.add(pid);
+        final r = await _productService.getRatingForProductCached(pid);
+        if (r != null && mounted) {
+          setState(() {
+            _ratingAvg[pid] = (r['avg'] as num).toDouble();
+            _ratingCount[pid] = (r['count'] as num).toInt();
+          });
+        }
+        _loadingRatings.remove(pid);
+      }
+    }
   }
 
   Widget _buildActionButtons(String wishlistItemId, String productId) {

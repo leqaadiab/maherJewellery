@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
-import 'package:easy_localization/easy_localization.dart';
-import 'package:flutter_svg/svg.dart';
-import 'package:martfury/src/theme/app_fonts.dart';
-import 'package:martfury/src/theme/app_colors.dart';
-import 'package:martfury/src/service/cart_service.dart';
 import 'dart:async';
+
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/svg.dart';
+import 'package:martfury/src/service/cart_service.dart';
+import 'package:martfury/src/theme/app_colors.dart';
+import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/view/screen/cart_screen.dart';
 
 class BottomNavBar extends StatefulWidget {

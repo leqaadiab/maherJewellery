@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:martfury/src/service/order_service.dart';
+import 'package:flutter/material.dart';
 import 'package:martfury/src/model/order.dart';
-import 'package:martfury/src/theme/app_fonts.dart';
+import 'package:martfury/src/service/order_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
+import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/view/screen/order_detail_screen.dart';
 
 class OrdersScreen extends StatefulWidget {
@@ -202,7 +202,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       {'key': 'pending', 'label': 'orders.filter_pending'.tr()},
       {'key': 'processing', 'label': 'orders.filter_processing'.tr()},
       {'key': 'completed', 'label': 'orders.filter_completed'.tr()},
-      {'key': 'canceled', 'label': 'orders.filter_canceled'.tr()},
+      // {'key': 'canceled', 'label': 'orders.filter_canceled'.tr()},
     ];
 
     return Container(
@@ -248,121 +248,121 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
-  Widget _buildSortButton() {
-    return PopupMenuButton<String>(
-      onSelected: (value) {
-        setState(() {
-          _selectedSort = value;
-        });
-        _applyFiltersAndSort();
-      },
-      itemBuilder:
-          (context) => [
-            PopupMenuItem(
-              value: 'newest',
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.access_time,
-                    size: 20,
-                    color: AppColors.getSecondaryTextColor(context),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'orders.sort_newest'.tr(),
-                      style: kAppTextStyle(
-                        color: AppColors.getPrimaryTextColor(context),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            PopupMenuItem(
-              value: 'oldest',
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.history,
-                    size: 20,
-                    color: AppColors.getSecondaryTextColor(context),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'orders.sort_oldest'.tr(),
-                      style: kAppTextStyle(
-                        color: AppColors.getPrimaryTextColor(context),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            PopupMenuItem(
-              value: 'amount_high',
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.trending_up,
-                    size: 20,
-                    color: AppColors.getSecondaryTextColor(context),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'orders.sort_amount_high'.tr(),
-                      style: kAppTextStyle(
-                        color: AppColors.getPrimaryTextColor(context),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            PopupMenuItem(
-              value: 'amount_low',
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.trending_down,
-                    size: 20,
-                    color: AppColors.getSecondaryTextColor(context),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'orders.sort_amount_low'.tr(),
-                      style: kAppTextStyle(
-                        color: AppColors.getPrimaryTextColor(context),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          border: Border.all(color: Colors.black.withValues(alpha: 0.2)),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.sort, size: 20, color: Colors.black),
-            const SizedBox(width: 4),
-            Text(
-              'orders.sort'.tr(),
-              style: kAppTextStyle(fontSize: 14, color: Colors.black),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  // Widget _buildSortButton() {
+  //   return PopupMenuButton<String>(
+  //     onSelected: (value) {
+  //       setState(() {
+  //         _selectedSort = value;
+  //       });
+  //       _applyFiltersAndSort();
+  //     },
+  //     itemBuilder:
+  //         (context) => [
+  //           PopupMenuItem(
+  //             value: 'newest',
+  //             child: Row(
+  //               children: [
+  //                 Icon(
+  //                   Icons.access_time,
+  //                   size: 20,
+  //                   color: AppColors.getSecondaryTextColor(context),
+  //                 ),
+  //                 const SizedBox(width: 8),
+  //                 Expanded(
+  //                   child: Text(
+  //                     'orders.sort_newest'.tr(),
+  //                     style: kAppTextStyle(
+  //                       color: AppColors.getPrimaryTextColor(context),
+  //                     ),
+  //                   ),
+  //                 ),
+  //               ],
+  //             ),
+  //           ),
+  //           PopupMenuItem(
+  //             value: 'oldest',
+  //             child: Row(
+  //               children: [
+  //                 Icon(
+  //                   Icons.history,
+  //                   size: 20,
+  //                   color: AppColors.getSecondaryTextColor(context),
+  //                 ),
+  //                 const SizedBox(width: 8),
+  //                 Expanded(
+  //                   child: Text(
+  //                     'orders.sort_oldest'.tr(),
+  //                     style: kAppTextStyle(
+  //                       color: AppColors.getPrimaryTextColor(context),
+  //                     ),
+  //                   ),
+  //                 ),
+  //               ],
+  //             ),
+  //           ),
+  //           PopupMenuItem(
+  //             value: 'amount_high',
+  //             child: Row(
+  //               children: [
+  //                 Icon(
+  //                   Icons.trending_up,
+  //                   size: 20,
+  //                   color: AppColors.getSecondaryTextColor(context),
+  //                 ),
+  //                 const SizedBox(width: 8),
+  //                 Expanded(
+  //                   child: Text(
+  //                     'orders.sort_amount_high'.tr(),
+  //                     style: kAppTextStyle(
+  //                       color: AppColors.getPrimaryTextColor(context),
+  //                     ),
+  //                   ),
+  //                 ),
+  //               ],
+  //             ),
+  //           ),
+  //           PopupMenuItem(
+  //             value: 'amount_low',
+  //             child: Row(
+  //               children: [
+  //                 Icon(
+  //                   Icons.trending_down,
+  //                   size: 20,
+  //                   color: AppColors.getSecondaryTextColor(context),
+  //                 ),
+  //                 const SizedBox(width: 8),
+  //                 Expanded(
+  //                   child: Text(
+  //                     'orders.sort_amount_low'.tr(),
+  //                     style: kAppTextStyle(
+  //                       color: AppColors.getPrimaryTextColor(context),
+  //                     ),
+  //                   ),
+  //                 ),
+  //               ],
+  //             ),
+  //           ),
+  //         ],
+  //     child: Container(
+  //       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+  //       decoration: BoxDecoration(
+  //         border: Border.all(color: Colors.black.withValues(alpha: 0.2)),
+  //         borderRadius: BorderRadius.circular(8),
+  //       ),
+  //       child: Row(
+  //         mainAxisSize: MainAxisSize.min,
+  //         children: [
+  //           const Icon(Icons.sort, size: 20, color: Colors.black),
+  //           const SizedBox(width: 4),
+  //           Text(
+  //             'orders.sort'.tr(),
+  //             style: kAppTextStyle(fontSize: 14, color: Colors.black),
+  //           ),
+  //         ],
+  //       ),
+  //     ),
+  //   );
+  // }
 
   Widget _buildLoadingState() {
     return Column(
@@ -569,12 +569,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
             color: Colors.black,
           ),
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: _buildSortButton(),
-          ),
-        ],
+        // actions: [
+        //   Padding(
+        //     padding: const EdgeInsets.only(right: 16),
+        //     child: _buildSortButton(),
+        //   ),
+        // ],
       ),
       body:
           _isLoading
@@ -974,6 +974,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                             ),
                                             label: Text(
                                               'orders.view_details'.tr(),
+                                              style: kAppTextStyle(),
                                             ),
                                             style: OutlinedButton.styleFrom(
                                               foregroundColor:

@@ -916,111 +916,111 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             const SizedBox(height: 16),
 
             // Invoice Card
-            if (_canViewInvoice()) ...[
-              _buildSectionCard(
-                title: 'orders.invoice'.tr(),
-                icon: Icons.receipt,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'View your invoice in PDF format streamed directly from the API, or download it for record keeping and accounting purposes.',
-                      style: kAppTextStyle(
-                        fontSize: 14,
-                        color: AppColors.getSecondaryTextColor(context),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _isLoadingInvoice ? null : _viewInvoice,
-                            icon:
-                                _isLoadingInvoice
-                                    ? SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        valueColor:
-                                            AlwaysStoppedAnimation<Color>(
-                                              AppColors.getPrimaryTextColor(
-                                                context,
-                                              ),
-                                            ),
-                                      ),
-                                    )
-                                    : const Icon(Icons.visibility),
-                            label: Text(
-                              _isLoadingInvoice
-                                  ? 'orders.invoice_loading'.tr()
-                                  : 'View PDF',
-                              style: kAppTextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              side: BorderSide(
-                                color: AppColors.getBorderColor(context),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed:
-                                _isDownloadingInvoice ? null : _downloadInvoice,
-                            icon:
-                                _isDownloadingInvoice
-                                    ? const SizedBox(
-                                      width: 16,
-                                      height: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        valueColor:
-                                            AlwaysStoppedAnimation<Color>(
-                                              Colors.black,
-                                            ),
-                                      ),
-                                    )
-                                    : const Icon(
-                                      Icons.download,
-                                      color: Colors.black,
-                                    ),
-                            label: Text(
-                              _isDownloadingInvoice
-                                  ? 'common.downloading'.tr()
-                                  : 'Download PDF',
-                              style: kAppTextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.black,
-                              ),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFFFB800),
-                              elevation: 0,
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
+            // if (_canViewInvoice()) ...[
+            //   _buildSectionCard(
+            //     title: 'orders.invoice'.tr(),
+            //     icon: Icons.receipt,
+            //     child: Column(
+            //       crossAxisAlignment: CrossAxisAlignment.start,
+            //       children: [
+            //         Text(
+            //           'View your invoice in PDF format streamed directly from the API, or download it for record keeping and accounting purposes.',
+            //           style: kAppTextStyle(
+            //             fontSize: 14,
+            //             color: AppColors.getSecondaryTextColor(context),
+            //           ),
+            //         ),
+            //         const SizedBox(height: 16),
+            //         Row(
+            //           children: [
+            //             Expanded(
+            //               child: OutlinedButton.icon(
+            //                 onPressed: _isLoadingInvoice ? null : _viewInvoice,
+            //                 icon:
+            //                     _isLoadingInvoice
+            //                         ? SizedBox(
+            //                           width: 16,
+            //                           height: 16,
+            //                           child: CircularProgressIndicator(
+            //                             strokeWidth: 2,
+            //                             valueColor:
+            //                                 AlwaysStoppedAnimation<Color>(
+            //                                   AppColors.getPrimaryTextColor(
+            //                                     context,
+            //                                   ),
+            //                                 ),
+            //                           ),
+            //                         )
+            //                         : const Icon(Icons.visibility),
+            //                 label: Text(
+            //                   _isLoadingInvoice
+            //                       ? 'orders.invoice_loading'.tr()
+            //                       : 'View PDF',
+            //                   style: kAppTextStyle(
+            //                     fontSize: 14,
+            //                     fontWeight: FontWeight.w600,
+            //                   ),
+            //                 ),
+            //                 style: OutlinedButton.styleFrom(
+            //                   padding: const EdgeInsets.symmetric(vertical: 16),
+            //                   shape: RoundedRectangleBorder(
+            //                     borderRadius: BorderRadius.circular(8),
+            //                   ),
+            //                   side: BorderSide(
+            //                     color: AppColors.getBorderColor(context),
+            //                   ),
+            //                 ),
+            //               ),
+            //             ),
+            //             const SizedBox(width: 12),
+            //             Expanded(
+            //               child: ElevatedButton.icon(
+            //                 onPressed:
+            //                     _isDownloadingInvoice ? null : _downloadInvoice,
+            //                 icon:
+            //                     _isDownloadingInvoice
+            //                         ? const SizedBox(
+            //                           width: 16,
+            //                           height: 16,
+            //                           child: CircularProgressIndicator(
+            //                             strokeWidth: 2,
+            //                             valueColor:
+            //                                 AlwaysStoppedAnimation<Color>(
+            //                                   Colors.black,
+            //                                 ),
+            //                           ),
+            //                         )
+            //                         : const Icon(
+            //                           Icons.download,
+            //                           color: Colors.black,
+            //                         ),
+            //                 label: Text(
+            //                   _isDownloadingInvoice
+            //                       ? 'common.downloading'.tr()
+            //                       : 'Download PDF',
+            //                   style: kAppTextStyle(
+            //                     fontSize: 14,
+            //                     fontWeight: FontWeight.w600,
+            //                     color: Colors.black,
+            //                   ),
+            //                 ),
+            //                 style: ElevatedButton.styleFrom(
+            //                   backgroundColor: const Color(0xFFFFB800),
+            //                   elevation: 0,
+            //                   padding: const EdgeInsets.symmetric(vertical: 16),
+            //                   shape: RoundedRectangleBorder(
+            //                     borderRadius: BorderRadius.circular(8),
+            //                   ),
+            //                 ),
+            //               ),
+            //             ),
+            //           ],
+            //         ),
+            //       ],
+            //     ),
+            //   ),
+            //   const SizedBox(height: 16),
+            // ],
 
             // Customer Information Card
             _buildSectionCard(
@@ -1091,390 +1091,390 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             const SizedBox(height: 16),
 
             // Upload/Manage Payment Proof Card
-            if (_canUploadProof()) ...[
-              _buildSectionCard(
-                title:
-                    _hasUploadedProof
-                        ? 'orders.payment_proof'.tr()
-                        : 'orders.upload_payment_proof'.tr(),
-                icon: _hasUploadedProof ? Icons.receipt : Icons.upload_file,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (!_hasUploadedProof) ...[
-                      // Initial upload section
-                      Text(
-                        'orders.upload_proof_description'.tr(),
-                        style: kAppTextStyle(
-                          fontSize: 14,
-                          color: AppColors.getSecondaryTextColor(context),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed:
-                                  _isUploadingProof
-                                      ? null
-                                      : _uploadPaymentProof,
-                              icon:
-                                  _isUploadingProof
-                                      ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          valueColor:
-                                              AlwaysStoppedAnimation<Color>(
-                                                Colors.black,
-                                              ),
-                                        ),
-                                      )
-                                      : const Icon(
-                                        Icons.upload,
-                                        color: Colors.black,
-                                      ),
-                              label: Text(
-                                _isUploadingProof
-                                    ? 'common.uploading'.tr()
-                                    : 'orders.select_proof_file'.tr(),
-                                style: kAppTextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.black,
-                                ),
-                              ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFFFB800),
-                                elevation: 0,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 18,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: AppColors.getSurfaceColor(context),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.info_outline,
-                                  size: 16,
-                                  color: Color(0xFF1976D2),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    'orders.proof_file_size_limit'.tr(),
-                                    style: kAppTextStyle(
-                                      fontSize: 12,
-                                      color: const Color(0xFF1976D2),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Padding(
-                              padding: const EdgeInsets.only(left: 24),
-                              child: Text(
-                                'Supported formats: JPG, PNG, PDF',
-                                style: kAppTextStyle(
-                                  fontSize: 12,
-                                  color: const Color(0xFF1976D2),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ] else ...[
-                      // Proof uploaded - show download and replace options
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF4CAF50).withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: const Color(
-                              0xFF4CAF50,
-                            ).withValues(alpha: 0.3),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.check_circle,
-                                  color: Color(0xFF4CAF50),
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    'orders.proof_already_uploaded'.tr(),
-                                    style: kAppTextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: const Color(0xFF4CAF50),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            // Show detailed info if available from new API
-                            if (_paymentProofInfo != null) ...[
-                              const SizedBox(height: 12),
-                              Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.7),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (_paymentProofInfo!['file_name'] !=
-                                        null) ...[
-                                      Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.insert_drive_file,
-                                            size: 16,
-                                            color: Color(0xFF666666),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              _paymentProofInfo!['file_name']
-                                                  .toString(),
-                                              style: kAppTextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w500,
-                                                color: const Color(0xFF333333),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                    if (_paymentProofInfo!['file_size'] !=
-                                        null) ...[
-                                      const SizedBox(height: 6),
-                                      Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.storage,
-                                            size: 16,
-                                            color: Color(0xFF666666),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            _paymentProofInfo!['file_size']
-                                                .toString(),
-                                            style: kAppTextStyle(
-                                              fontSize: 12,
-                                              color: const Color(0xFF666666),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                    if (_paymentProofInfo!['uploaded_at'] !=
-                                        null) ...[
-                                      const SizedBox(height: 6),
-                                      Row(
-                                        children: [
-                                          const Icon(
-                                            Icons.schedule,
-                                            size: 16,
-                                            color: Color(0xFF666666),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Text(
-                                            _formatUploadDate(
-                                              _paymentProofInfo!['uploaded_at']
-                                                  .toString(),
-                                            ),
-                                            style: kAppTextStyle(
-                                              fontSize: 12,
-                                              color: const Color(0xFF666666),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed:
-                                  _isViewingProof ? null : _viewPaymentProof,
-                              icon:
-                                  _isViewingProof
-                                      ? SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          valueColor:
-                                              AlwaysStoppedAnimation<Color>(
-                                                AppColors.getPrimaryTextColor(
-                                                  context,
-                                                ),
-                                              ),
-                                        ),
-                                      )
-                                      : const Icon(Icons.visibility),
-                              label: Text(
-                                _isViewingProof ? 'Loading...' : 'View',
-                                style: kAppTextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 16,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                side: BorderSide(
-                                  color: AppColors.getBorderColor(context),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed:
-                                  _isDownloadingProof
-                                      ? null
-                                      : _downloadPaymentProof,
-                              icon:
-                                  _isDownloadingProof
-                                      ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          valueColor:
-                                              AlwaysStoppedAnimation<Color>(
-                                                Colors.black,
-                                              ),
-                                        ),
-                                      )
-                                      : const Icon(
-                                        Icons.download,
-                                        color: Colors.black,
-                                      ),
-                              label: Text(
-                                _isDownloadingProof
-                                    ? 'common.downloading'.tr()
-                                    : 'Download',
-                                style: kAppTextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.black,
-                                ),
-                              ),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFFFB800),
-                                elevation: 0,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 16,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: TextButton.icon(
-                          onPressed:
-                              _isUploadingProof ? null : _replacePaymentProof,
-                          icon:
-                              _isUploadingProof
-                                  ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      valueColor: AlwaysStoppedAnimation<Color>(
-                                        Colors.grey,
-                                      ),
-                                    ),
-                                  )
-                                  : Icon(
-                                    Icons.refresh,
-                                    color: AppColors.getSecondaryTextColor(
-                                      context,
-                                    ),
-                                  ),
-                          label: Text(
-                            _isUploadingProof
-                                ? 'common.uploading'.tr()
-                                : 'orders.replace_proof'.tr(),
-                            style: kAppTextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.getSecondaryTextColor(context),
-                            ),
-                          ),
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              side: BorderSide(
-                                color: AppColors.getSecondaryTextColor(
-                                  context,
-                                ).withValues(alpha: 0.3),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
+            // if (_canUploadProof()) ...[
+            //   _buildSectionCard(
+            //     title:
+            //         _hasUploadedProof
+            //             ? 'orders.payment_proof'.tr()
+            //             : 'orders.upload_payment_proof'.tr(),
+            //     icon: _hasUploadedProof ? Icons.receipt : Icons.upload_file,
+            //     child: Column(
+            //       crossAxisAlignment: CrossAxisAlignment.start,
+            //       children: [
+            //         if (!_hasUploadedProof) ...[
+            //           // Initial upload section
+            //           Text(
+            //             'orders.upload_proof_description'.tr(),
+            //             style: kAppTextStyle(
+            //               fontSize: 14,
+            //               color: AppColors.getSecondaryTextColor(context),
+            //             ),
+            //           ),
+            //           const SizedBox(height: 16),
+            //           Row(
+            //             children: [
+            //               Expanded(
+            //                 child: ElevatedButton.icon(
+            //                   onPressed:
+            //                       _isUploadingProof
+            //                           ? null
+            //                           : _uploadPaymentProof,
+            //                   icon:
+            //                       _isUploadingProof
+            //                           ? const SizedBox(
+            //                             width: 16,
+            //                             height: 16,
+            //                             child: CircularProgressIndicator(
+            //                               strokeWidth: 2,
+            //                               valueColor:
+            //                                   AlwaysStoppedAnimation<Color>(
+            //                                     Colors.black,
+            //                                   ),
+            //                             ),
+            //                           )
+            //                           : const Icon(
+            //                             Icons.upload,
+            //                             color: Colors.black,
+            //                           ),
+            //                   label: Text(
+            //                     _isUploadingProof
+            //                         ? 'common.uploading'.tr()
+            //                         : 'orders.select_proof_file'.tr(),
+            //                     style: kAppTextStyle(
+            //                       fontSize: 14,
+            //                       fontWeight: FontWeight.w600,
+            //                       color: Colors.black,
+            //                     ),
+            //                   ),
+            //                   style: ElevatedButton.styleFrom(
+            //                     backgroundColor: const Color(0xFFFFB800),
+            //                     elevation: 0,
+            //                     padding: const EdgeInsets.symmetric(
+            //                       vertical: 18,
+            //                     ),
+            //                     shape: RoundedRectangleBorder(
+            //                       borderRadius: BorderRadius.circular(8),
+            //                     ),
+            //                   ),
+            //                 ),
+            //               ),
+            //             ],
+            //           ),
+            //           const SizedBox(height: 12),
+            //           Container(
+            //             width: double.infinity,
+            //             padding: const EdgeInsets.all(12),
+            //             decoration: BoxDecoration(
+            //               color: AppColors.getSurfaceColor(context),
+            //               borderRadius: BorderRadius.circular(6),
+            //             ),
+            //             child: Column(
+            //               crossAxisAlignment: CrossAxisAlignment.start,
+            //               children: [
+            //                 Row(
+            //                   children: [
+            //                     const Icon(
+            //                       Icons.info_outline,
+            //                       size: 16,
+            //                       color: Color(0xFF1976D2),
+            //                     ),
+            //                     const SizedBox(width: 8),
+            //                     Expanded(
+            //                       child: Text(
+            //                         'orders.proof_file_size_limit'.tr(),
+            //                         style: kAppTextStyle(
+            //                           fontSize: 12,
+            //                           color: const Color(0xFF1976D2),
+            //                         ),
+            //                       ),
+            //                     ),
+            //                   ],
+            //                 ),
+            //                 const SizedBox(height: 4),
+            //                 Padding(
+            //                   padding: const EdgeInsets.only(left: 24),
+            //                   child: Text(
+            //                     'Supported formats: JPG, PNG, PDF',
+            //                     style: kAppTextStyle(
+            //                       fontSize: 12,
+            //                       color: const Color(0xFF1976D2),
+            //                     ),
+            //                   ),
+            //                 ),
+            //               ],
+            //             ),
+            //           ),
+            //         ] else ...[
+            //           // Proof uploaded - show download and replace options
+            //           Container(
+            //             width: double.infinity,
+            //             padding: const EdgeInsets.all(16),
+            //             decoration: BoxDecoration(
+            //               color: const Color(0xFF4CAF50).withValues(alpha: 0.1),
+            //               borderRadius: BorderRadius.circular(8),
+            //               border: Border.all(
+            //                 color: const Color(
+            //                   0xFF4CAF50,
+            //                 ).withValues(alpha: 0.3),
+            //               ),
+            //             ),
+            //             child: Column(
+            //               crossAxisAlignment: CrossAxisAlignment.start,
+            //               children: [
+            //                 Row(
+            //                   children: [
+            //                     const Icon(
+            //                       Icons.check_circle,
+            //                       color: Color(0xFF4CAF50),
+            //                       size: 20,
+            //                     ),
+            //                     const SizedBox(width: 12),
+            //                     Expanded(
+            //                       child: Text(
+            //                         'orders.proof_already_uploaded'.tr(),
+            //                         style: kAppTextStyle(
+            //                           fontSize: 14,
+            //                           fontWeight: FontWeight.w600,
+            //                           color: const Color(0xFF4CAF50),
+            //                         ),
+            //                       ),
+            //                     ),
+            //                   ],
+            //                 ),
+            //                 // Show detailed info if available from new API
+            //                 if (_paymentProofInfo != null) ...[
+            //                   const SizedBox(height: 12),
+            //                   Container(
+            //                     width: double.infinity,
+            //                     padding: const EdgeInsets.all(12),
+            //                     decoration: BoxDecoration(
+            //                       color: Colors.white.withValues(alpha: 0.7),
+            //                       borderRadius: BorderRadius.circular(6),
+            //                     ),
+            //                     child: Column(
+            //                       crossAxisAlignment: CrossAxisAlignment.start,
+            //                       children: [
+            //                         if (_paymentProofInfo!['file_name'] !=
+            //                             null) ...[
+            //                           Row(
+            //                             children: [
+            //                               const Icon(
+            //                                 Icons.insert_drive_file,
+            //                                 size: 16,
+            //                                 color: Color(0xFF666666),
+            //                               ),
+            //                               const SizedBox(width: 8),
+            //                               Expanded(
+            //                                 child: Text(
+            //                                   _paymentProofInfo!['file_name']
+            //                                       .toString(),
+            //                                   style: kAppTextStyle(
+            //                                     fontSize: 13,
+            //                                     fontWeight: FontWeight.w500,
+            //                                     color: const Color(0xFF333333),
+            //                                   ),
+            //                                 ),
+            //                               ),
+            //                             ],
+            //                           ),
+            //                         ],
+            //                         if (_paymentProofInfo!['file_size'] !=
+            //                             null) ...[
+            //                           const SizedBox(height: 6),
+            //                           Row(
+            //                             children: [
+            //                               const Icon(
+            //                                 Icons.storage,
+            //                                 size: 16,
+            //                                 color: Color(0xFF666666),
+            //                               ),
+            //                               const SizedBox(width: 8),
+            //                               Text(
+            //                                 _paymentProofInfo!['file_size']
+            //                                     .toString(),
+            //                                 style: kAppTextStyle(
+            //                                   fontSize: 12,
+            //                                   color: const Color(0xFF666666),
+            //                                 ),
+            //                               ),
+            //                             ],
+            //                           ),
+            //                         ],
+            //                         if (_paymentProofInfo!['uploaded_at'] !=
+            //                             null) ...[
+            //                           const SizedBox(height: 6),
+            //                           Row(
+            //                             children: [
+            //                               const Icon(
+            //                                 Icons.schedule,
+            //                                 size: 16,
+            //                                 color: Color(0xFF666666),
+            //                               ),
+            //                               const SizedBox(width: 8),
+            //                               Text(
+            //                                 _formatUploadDate(
+            //                                   _paymentProofInfo!['uploaded_at']
+            //                                       .toString(),
+            //                                 ),
+            //                                 style: kAppTextStyle(
+            //                                   fontSize: 12,
+            //                                   color: const Color(0xFF666666),
+            //                                 ),
+            //                               ),
+            //                             ],
+            //                           ),
+            //                         ],
+            //                       ],
+            //                     ),
+            //                   ),
+            //                 ],
+            //               ],
+            //             ),
+            //           ),
+            //           const SizedBox(height: 16),
+            //           Row(
+            //             children: [
+            //               Expanded(
+            //                 child: OutlinedButton.icon(
+            //                   onPressed:
+            //                       _isViewingProof ? null : _viewPaymentProof,
+            //                   icon:
+            //                       _isViewingProof
+            //                           ? SizedBox(
+            //                             width: 16,
+            //                             height: 16,
+            //                             child: CircularProgressIndicator(
+            //                               strokeWidth: 2,
+            //                               valueColor:
+            //                                   AlwaysStoppedAnimation<Color>(
+            //                                     AppColors.getPrimaryTextColor(
+            //                                       context,
+            //                                     ),
+            //                                   ),
+            //                             ),
+            //                           )
+            //                           : const Icon(Icons.visibility),
+            //                   label: Text(
+            //                     _isViewingProof ? 'Loading...' : 'View',
+            //                     style: kAppTextStyle(
+            //                       fontSize: 14,
+            //                       fontWeight: FontWeight.w600,
+            //                     ),
+            //                   ),
+            //                   style: OutlinedButton.styleFrom(
+            //                     padding: const EdgeInsets.symmetric(
+            //                       vertical: 16,
+            //                     ),
+            //                     shape: RoundedRectangleBorder(
+            //                       borderRadius: BorderRadius.circular(8),
+            //                     ),
+            //                     side: BorderSide(
+            //                       color: AppColors.getBorderColor(context),
+            //                     ),
+            //                   ),
+            //                 ),
+            //               ),
+            //               const SizedBox(width: 8),
+            //               Expanded(
+            //                 child: ElevatedButton.icon(
+            //                   onPressed:
+            //                       _isDownloadingProof
+            //                           ? null
+            //                           : _downloadPaymentProof,
+            //                   icon:
+            //                       _isDownloadingProof
+            //                           ? const SizedBox(
+            //                             width: 16,
+            //                             height: 16,
+            //                             child: CircularProgressIndicator(
+            //                               strokeWidth: 2,
+            //                               valueColor:
+            //                                   AlwaysStoppedAnimation<Color>(
+            //                                     Colors.black,
+            //                                   ),
+            //                             ),
+            //                           )
+            //                           : const Icon(
+            //                             Icons.download,
+            //                             color: Colors.black,
+            //                           ),
+            //                   label: Text(
+            //                     _isDownloadingProof
+            //                         ? 'common.downloading'.tr()
+            //                         : 'Download',
+            //                     style: kAppTextStyle(
+            //                       fontSize: 14,
+            //                       fontWeight: FontWeight.w600,
+            //                       color: Colors.black,
+            //                     ),
+            //                   ),
+            //                   style: ElevatedButton.styleFrom(
+            //                     backgroundColor: const Color(0xFFFFB800),
+            //                     elevation: 0,
+            //                     padding: const EdgeInsets.symmetric(
+            //                       vertical: 16,
+            //                     ),
+            //                     shape: RoundedRectangleBorder(
+            //                       borderRadius: BorderRadius.circular(8),
+            //                     ),
+            //                   ),
+            //                 ),
+            //               ),
+            //             ],
+            //           ),
+            //           const SizedBox(height: 12),
+            //           SizedBox(
+            //             width: double.infinity,
+            //             child: TextButton.icon(
+            //               onPressed:
+            //                   _isUploadingProof ? null : _replacePaymentProof,
+            //               icon:
+            //                   _isUploadingProof
+            //                       ? const SizedBox(
+            //                         width: 16,
+            //                         height: 16,
+            //                         child: CircularProgressIndicator(
+            //                           strokeWidth: 2,
+            //                           valueColor: AlwaysStoppedAnimation<Color>(
+            //                             Colors.grey,
+            //                           ),
+            //                         ),
+            //                       )
+            //                       : Icon(
+            //                         Icons.refresh,
+            //                         color: AppColors.getSecondaryTextColor(
+            //                           context,
+            //                         ),
+            //                       ),
+            //               label: Text(
+            //                 _isUploadingProof
+            //                     ? 'common.uploading'.tr()
+            //                     : 'orders.replace_proof'.tr(),
+            //                 style: kAppTextStyle(
+            //                   fontSize: 14,
+            //                   fontWeight: FontWeight.w600,
+            //                   color: AppColors.getSecondaryTextColor(context),
+            //                 ),
+            //               ),
+            //               style: TextButton.styleFrom(
+            //                 padding: const EdgeInsets.symmetric(vertical: 12),
+            //                 shape: RoundedRectangleBorder(
+            //                   borderRadius: BorderRadius.circular(8),
+            //                   side: BorderSide(
+            //                     color: AppColors.getSecondaryTextColor(
+            //                       context,
+            //                     ).withValues(alpha: 0.3),
+            //                   ),
+            //                 ),
+            //               ),
+            //             ),
+            //           ),
+            //         ],
+            //       ],
+            //     ),
+            //   ),
+            //   const SizedBox(height: 16),
+            // ],
 
             // Products Card
             _buildSectionCard(
@@ -1528,46 +1528,46 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             const SizedBox(height: 24),
 
             // Cancel Order Button at bottom
-            if (_canCancelOrder())
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: TextButton(
-                  onPressed: _isLoading ? null : _showCancelOrderDialog,
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: BorderSide(
-                        color: AppColors.getSecondaryTextColor(
-                          context,
-                        ).withValues(alpha: 0.3),
-                      ),
-                    ),
-                  ),
-                  child:
-                      _isLoading
-                          ? SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                AppColors.getSecondaryTextColor(context),
-                              ),
-                            ),
-                          )
-                          : Text(
-                            'orders.cancel_order'.tr(),
-                            style: kAppTextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.normal,
-                              color: AppColors.getSecondaryTextColor(context),
-                            ),
-                          ),
-                ),
-              ),
-            if (_canCancelOrder()) const SizedBox(height: 16),
+            // if (_canCancelOrder())
+            //   Container(
+            //     width: double.infinity,
+            //     padding: const EdgeInsets.symmetric(horizontal: 16),
+            //     child: TextButton(
+            //       onPressed: _isLoading ? null : _showCancelOrderDialog,
+            //       style: TextButton.styleFrom(
+            //         padding: const EdgeInsets.symmetric(vertical: 12),
+            //         shape: RoundedRectangleBorder(
+            //           borderRadius: BorderRadius.circular(8),
+            //           side: BorderSide(
+            //             color: AppColors.getSecondaryTextColor(
+            //               context,
+            //             ).withValues(alpha: 0.3),
+            //           ),
+            //         ),
+            //       ),
+            //       child:
+            //           _isLoading
+            //               ? SizedBox(
+            //                 width: 16,
+            //                 height: 16,
+            //                 child: CircularProgressIndicator(
+            //                   strokeWidth: 2,
+            //                   valueColor: AlwaysStoppedAnimation<Color>(
+            //                     AppColors.getSecondaryTextColor(context),
+            //                   ),
+            //                 ),
+            //               )
+            //               : Text(
+            //                 'orders.cancel_order'.tr(),
+            //                 style: kAppTextStyle(
+            //                   fontSize: 14,
+            //                   fontWeight: FontWeight.normal,
+            //                   color: AppColors.getSecondaryTextColor(context),
+            //                 ),
+            //               ),
+            //     ),
+            //   ),
+            // if (_canCancelOrder()) const SizedBox(height: 16),
           ],
         ),
       ),

@@ -43,6 +43,7 @@ class Order {
     required this.products,
   });
 
+  /// المصنّع الأصلي (للـ API القديم)
   factory Order.fromJson(Map<String, dynamic> json) {
     return Order(
       id: json['id'],
@@ -64,7 +65,84 @@ class Order {
       paymentStatus: OrderStatus.fromJson(json['payment_status']),
       paymentStatusHtml: json['payment_status_html'],
       productsCount: json['products_count'] ?? 0,
-      products: json['products'].toList(),
+      products: (json['products'] as List).toList(),
+    );
+  }
+
+  /// مصنع متوافق مع /api/carts (زي الويب)
+  factory Order.fromCartsApi(Map<String, dynamic> json) {
+    final Map<String, dynamic> user =
+        (json['usersId'] is Map)
+            ? Map<String, dynamic>.from(json['usersId'])
+            : {};
+    final Map<String, dynamic> shipping =
+        (json['shippingMethodsId'] is Map)
+            ? Map<String, dynamic>.from(json['shippingMethodsId'])
+            : {};
+    final List<dynamic> items =
+        (json['cartItemsList'] is List)
+            ? List<dynamic>.from(json['cartItemsList'])
+            : const [];
+
+    String fmt(dynamic v) {
+      final s = (v ?? '').toString().trim();
+      return s.isEmpty ? '0.00' : s;
+    }
+
+    // مجموع الكميات بدل طول الليست لو عايزة عدد العناصر الحقيقي
+    final int productsCount = items.fold<int>(0, (sum, it) {
+      if (it is Map && it['quantity'] is int)
+        return sum + (it['quantity'] as int);
+      return sum + 1;
+    });
+
+    final String statusVal = (json['orderStatus'] ?? 'pending').toString();
+    final String createdAt = (json['createdAt'] ?? '').toString();
+
+    return Order(
+      id: (json['id'] as num).toInt(),
+      code: '#${json['id']}',
+
+      status: OrderStatus(value: statusVal, label: statusVal),
+      statusHtml: '',
+
+      customer: OrderCustomer(
+        name: (user['fullName'] ?? '').toString(),
+        email: (user['email'] ?? '').toString(),
+        phone: (user['phone'] ?? '').toString(),
+      ),
+
+      createdAt: createdAt,
+
+      amount: fmt(json['total']),
+      amountFormatted: '${fmt(json['total'])} SAR',
+
+      taxAmount: '0.00',
+      taxAmountFormatted: '0.00 SAR',
+
+      shippingAmount: fmt(json['shippingPrice']),
+      shippingAmountFormatted: '${fmt(json['shippingPrice'])} SAR',
+
+      shippingMethod: OrderMethod(
+        value: (shipping['name'] ?? '').toString(),
+        label: (shipping['name'] ?? '').toString(),
+      ),
+
+      // مفيش حقل منفصل في الريسبونس، نستخدم نفس حالة الأوردر
+      shippingStatus: OrderStatus(value: statusVal, label: statusVal),
+      shippingStatusHtml: '',
+
+      paymentMethod: OrderMethod(
+        value: (json['paymentMethod'] ?? '').toString(),
+        label: (json['paymentMethod'] ?? '').toString(),
+      ),
+
+      // مفيش paymentStatus واضح في carts
+      paymentStatus: OrderStatus(value: '', label: ''),
+      paymentStatusHtml: '',
+
+      productsCount: productsCount,
+      products: items, // بنسيب الليست كاملة للاستخدام في التفاصيل
     );
   }
 
@@ -89,6 +167,7 @@ class Order {
       'payment_status': paymentStatus.toJson(),
       'payment_status_html': paymentStatusHtml,
       'products_count': productsCount,
+      'products': products,
     };
   }
 }

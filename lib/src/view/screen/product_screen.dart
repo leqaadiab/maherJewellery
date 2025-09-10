@@ -131,14 +131,13 @@ class _ProductScreenState extends State<ProductScreen> {
     final futures = <Future>[];
     for (final p in products) {
       final id = p.id;
-      if (id == null) continue;
 
       // عندنا قيمة بالكاش؟ سيب
       if (_ratingAvg.containsKey(id) && _ratingCount.containsKey(id)) continue;
 
       // لو الموديل رجّع 0 أو null هنهيدر
       final modelAvg = (p.reviewsAvg is num) ? (p.reviewsAvg?.toDouble()) : 0.0;
-      final modelCount = p.reviewsCount ?? 0;
+      final modelCount = p.reviewsCount  ;
       if (modelAvg! > 0 && modelCount > 0) {
         // خزّن اللي راجع من السيرفر مباشرة
         _ratingAvg[id] = modelAvg;
@@ -869,8 +868,8 @@ class _ProductScreenState extends State<ProductScreen> {
         final product = _products[index];
         final pid = product.id;
 
-        final ratingAvgFromCache = pid != null ? _ratingAvg[pid] : null;
-        final ratingCountFromCache = pid != null ? _ratingCount[pid] : null;
+        final ratingAvgFromCache = _ratingAvg[pid] ;
+        final ratingCountFromCache =  _ratingCount[pid];
 
         return ProductCard(
           imageUrl: product.getThumbnailUrl(),
@@ -880,15 +879,14 @@ class _ProductScreenState extends State<ProductScreen> {
           originalPriceFormatted: product.originalPriceFormatted,
           originalPrice: product.originalPrice ?? 0,
           seller: product.store?.name,
-          // لو 0 اعتبره غير متاح علشان الكارت يخفي صف النجوم
-          rating:
+           rating:
               ratingAvgFromCache ??
               ((product.reviewsAvg is num && product.reviewsAvg! > 0)
                   ? product.reviewsAvg?.toDouble()
                   : null),
           reviewsCount:
               ratingCountFromCache ??
-              ((product.reviewsCount != null && product.reviewsCount! > 0)
+              ((product.reviewsCount > 0)
                   ? product.reviewsCount
                   : null),
           onTap: () async {
@@ -906,25 +904,23 @@ class _ProductScreenState extends State<ProductScreen> {
 
             // رجعت تقييمات محدثة؟
             if (result is Map &&
-                product.id != null &&
                 result['pid'] == product.id) {
               final avg = (result['avg'] as num?)?.toDouble();
               final count = (result['count'] as num?)?.toInt();
               if (avg != null && count != null && mounted) {
                 setState(() {
-                  _ratingAvg[product.id!] = avg;
-                  _ratingCount[product.id!] = count;
+                  _ratingAvg[product.id] = avg;
+                  _ratingCount[product.id] = count;
                 });
               }
-            } else if (product.id != null &&
-                !_ratingAvg.containsKey(product.id)) {
+            } else if (!_ratingAvg.containsKey(product.id)) {
               final r = await _productService.getRatingForProductCached(
-                product.id!,
+                product.id,
               );
               if (r != null && mounted) {
                 setState(() {
-                  _ratingAvg[product.id!] = (r['avg'] as num).toDouble();
-                  _ratingCount[product.id!] = (r['count'] as num).toInt();
+                  _ratingAvg[product.id] = (r['avg'] as num).toDouble();
+                  _ratingCount[product.id] = (r['count'] as num).toInt();
                 });
               }
             }
@@ -949,8 +945,8 @@ class _ProductScreenState extends State<ProductScreen> {
         final product = _products[index];
         final pid = product.id;
 
-        final ratingAvgFromCache = pid != null ? _ratingAvg[pid] : null;
-        final ratingCountFromCache = pid != null ? _ratingCount[pid] : null;
+        final ratingAvgFromCache =  _ratingAvg[pid] ;
+        final ratingCountFromCache =  _ratingCount[pid] ;
 
         return Container(
           margin: const EdgeInsets.only(bottom: 16),
@@ -969,7 +965,7 @@ class _ProductScreenState extends State<ProductScreen> {
                     : null),
             reviewsCount:
                 ratingCountFromCache ??
-                ((product.reviewsCount != null && product.reviewsCount! > 0)
+                ((product.reviewsCount > 0)
                     ? product.reviewsCount
                     : null),
             onTap: () async {
@@ -987,25 +983,23 @@ class _ProductScreenState extends State<ProductScreen> {
               );
 
               if (result is Map &&
-                  product.id != null &&
                   result['pid'] == product.id) {
                 final avg = (result['avg'] as num?)?.toDouble();
                 final count = (result['count'] as num?)?.toInt();
                 if (avg != null && count != null && mounted) {
                   setState(() {
-                    _ratingAvg[product.id!] = avg;
-                    _ratingCount[product.id!] = count;
+                    _ratingAvg[product.id] = avg;
+                    _ratingCount[product.id] = count;
                   });
                 }
-              } else if (product.id != null &&
-                  !_ratingAvg.containsKey(product.id)) {
+              } else if (!_ratingAvg.containsKey(product.id)) {
                 final r = await _productService.getRatingForProductCached(
-                  product.id!,
+                  product.id,
                 );
                 if (r != null && mounted) {
                   setState(() {
-                    _ratingAvg[product.id!] = (r['avg'] as num).toDouble();
-                    _ratingCount[product.id!] = (r['count'] as num).toInt();
+                    _ratingAvg[product.id] = (r['avg'] as num).toDouble();
+                    _ratingCount[product.id] = (r['count'] as num).toInt();
                   });
                 }
               }

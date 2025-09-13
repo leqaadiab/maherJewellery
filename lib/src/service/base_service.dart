@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:martfury/core/app_config.dart';
 import 'package:martfury/src/service/currency_service.dart';
+import 'package:martfury/src/service/http_client_factory.dart';
 import 'package:martfury/src/service/language_service.dart';
 import 'package:martfury/src/service/token_service.dart';
 import 'package:martfury/src/view/screen/maintenance_screen.dart';
@@ -12,12 +13,17 @@ import 'package:martfury/src/view/screen/server_error_screen.dart';
 import 'package:martfury/src/view/screen/start_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'HttpClientFactory.dart';
-
 class BaseService {
   static String get baseUrl => AppConfig.apiBaseUrl;
 
-  static final http.Client _client = HttpClientFactory.shared;
+  /// helper لمعرفة هل عندنا توكن أم لا
+  static Future<bool> hasToken() async {
+    final t = await TokenService.getToken();
+    return t != null && t.isNotEmpty;
+  }
+
+  // زي الأوريجينال: كل Service بياخد Client خاص بيه من المصنع
+  final http.Client _client = HttpClientFactory.create();
 
   Future<Map<String, String>> _getHeaders({bool includeAuth = true}) async {
     final prefs = await SharedPreferences.getInstance();
@@ -31,7 +37,7 @@ class BaseService {
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
-      // مهمين لتجاوز مشاكل السيرفر مع keep-alive/gzip:
+      // لتفادي مشاكل السيرفر مع keep-alive/gzip:
       'Connection': 'close',
       'Accept-Encoding': 'identity',
       'X-CURRENCY': (currency?['title'] ?? '').toString(),
@@ -48,10 +54,25 @@ class BaseService {
     return headers;
   }
 
-  Future<dynamic> _handleResponse(http.Response response) async {
+  // نفس اللوجيك القديم + استثناء واضح لطلبات GET بدون توكن (تصفح ضيف)
+  Future<dynamic> _handleResponse(
+    http.Response response, {
+    required String method,
+    required bool hadAuthHeader,
+  }) async {
+    // 401:
     if (response.statusCode == 401) {
-      await TokenService.deleteToken();
-      Get.offAll(() => const StartScreen());
+      // ضيف: GET بدون Authorization → لا توجيه، رجّعي شكل آمن
+      if (method.toUpperCase() == 'GET' && !hadAuthHeader) {
+        return {'data': []};
+      }
+
+      // عندنا توكن/أو طلب تعديل → عُدّي للسلوك السابق
+      final token = await TokenService.getToken();
+      if (token != null && token.isNotEmpty) {
+        await TokenService.deleteToken();
+        Get.offAll(() => const StartScreen());
+      }
       throw Exception('Unauthorized');
     }
 
@@ -92,13 +113,10 @@ class BaseService {
     if (response.statusCode >= 200 && response.statusCode < 300) {
       try {
         final decoded = json.decode(response.body);
-        if (decoded is bool && decoded == true) {
-          // بعض السيرفرات ترجع true كخطأ… تجاهليه وارجعي الجسم نفسه لو لزم.
-        }
         return decoded;
-      } catch (e) {
-        if (e is FormatException) return response.body; // Non-JSON
-        rethrow;
+      } on FormatException {
+        // Non-JSON
+        return response.body;
       }
     } else {
       try {
@@ -115,7 +133,7 @@ class BaseService {
     }
   }
 
-  // ===== إعادة محاولة تلقائية عند خطأ "Connection closed before full header..." =====
+  // ===== إعادة محاولة تلقائية عند أخطاء متقطعة =====
   Future<http.Response> _withRetry(
     Future<http.Response> Function() send,
   ) async {
@@ -125,45 +143,60 @@ class BaseService {
     } on http.ClientException catch (e) {
       final msg = e.message.toLowerCase();
       if (msg.contains('connection closed before full header was received')) {
-        // جرّب محاولة ثانية سريعة:
         final retry = await send().timeout(const Duration(seconds: 20));
         return retry;
       }
       rethrow;
     } on SocketException {
-      // محاولة ثانية في انقطاع مؤقت
       final retry = await send().timeout(const Duration(seconds: 20));
       return retry;
     }
   }
 
+  // ================== واجهات الاستدعاء ==================
   Future<dynamic> get(String endpoint) async {
-    final headers = await _getHeaders();
+    final headers = await _getHeaders(); // includeAuth=true
+    final hadAuthHeader = headers.containsKey('Authorization');
     final uri = Uri.parse('$baseUrl$endpoint');
     final response = await _withRetry(() => _client.get(uri, headers: headers));
-    return _handleResponse(response);
+    return _handleResponse(
+      response,
+      method: 'GET',
+      hadAuthHeader: hadAuthHeader,
+    );
   }
 
   Future<dynamic> post(String endpoint, Map<String, dynamic> body) async {
     final headers = await _getHeaders();
+    final hadAuthHeader = headers.containsKey('Authorization');
     final uri = Uri.parse('$baseUrl$endpoint');
     final response = await _withRetry(
       () => _client.post(uri, headers: headers, body: json.encode(body)),
     );
-    return _handleResponse(response);
+    return _handleResponse(
+      response,
+      method: 'POST',
+      hadAuthHeader: hadAuthHeader,
+    );
   }
 
   Future<dynamic> put(String endpoint, Map<String, dynamic> body) async {
     final headers = await _getHeaders();
+    final hadAuthHeader = headers.containsKey('Authorization');
     final uri = Uri.parse('$baseUrl$endpoint');
     final response = await _withRetry(
       () => _client.put(uri, headers: headers, body: json.encode(body)),
     );
-    return _handleResponse(response);
+    return _handleResponse(
+      response,
+      method: 'PUT',
+      hadAuthHeader: hadAuthHeader,
+    );
   }
 
   Future<dynamic> delete(String endpoint, [Map<String, dynamic>? body]) async {
     final headers = await _getHeaders();
+    final hadAuthHeader = headers.containsKey('Authorization');
     final uri = Uri.parse('$baseUrl$endpoint');
     final response = await _withRetry(
       () => _client.delete(
@@ -172,7 +205,11 @@ class BaseService {
         body: body == null ? null : json.encode(body),
       ),
     );
-    return _handleResponse(response);
+    return _handleResponse(
+      response,
+      method: 'DELETE',
+      hadAuthHeader: hadAuthHeader,
+    );
   }
 
   Future<dynamic> postAuth(String endpoint, Map<String, dynamic> body) async {
@@ -181,6 +218,6 @@ class BaseService {
     final response = await _withRetry(
       () => _client.post(uri, headers: headers, body: json.encode(body)),
     );
-    return _handleResponse(response);
+    return _handleResponse(response, method: 'POST', hadAuthHeader: false);
   }
 }

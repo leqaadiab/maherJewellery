@@ -207,7 +207,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
     return Container(
       height: 50,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: ListView.builder(
         scrollDirection: Axis.horizontal,
         itemCount: filters.length,
@@ -367,6 +367,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Widget _buildLoadingState() {
     return Column(
       children: [
+        const SizedBox(height: 4),
+
         _buildFilterChips(),
         const SizedBox(height: 8),
         Expanded(
@@ -665,6 +667,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
               : _filteredOrders.isEmpty
               ? Column(
                 children: [
+                  const SizedBox(height: 4),
+
                   _buildFilterChips(),
                   const SizedBox(height: 8),
                   Expanded(
@@ -710,8 +714,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
               )
               : Column(
                 children: [
-                  _buildFilterChips(),
                   const SizedBox(height: 8),
+
+                  _buildFilterChips(),
                   // Orders count
                   Container(
                     width: double.infinity,

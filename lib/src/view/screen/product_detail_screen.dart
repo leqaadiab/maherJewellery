@@ -26,11 +26,8 @@ import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../../model/product.dart';
-
 class ProductDetailScreen extends StatefulWidget {
-  final dynamic
-  product; // This could be Map<String, dynamic> or your Product model
+  final dynamic product;
 
   const ProductDetailScreen({super.key, required this.product});
 
@@ -39,9 +36,6 @@ class ProductDetailScreen extends StatefulWidget {
 }
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
-  List<Product> _topRatedProducts = [];
-  bool _isLoadingTopRated = false;
-  int _selectedQuantity = 1; // Add this variable
   bool _isAddingToCart = false;
   final WishlistService _wishlistService = WishlistService();
   bool _isWishlisted = false;
@@ -129,6 +123,20 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     _setupLanguageChangeListener();
   }
 
+  void _showSnack(String text, {Color? bg}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(text, style: kAppTextStyle()),
+        backgroundColor: bg ?? AppColors.warning,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _showLoginSnack() {
+    _showSnack('product.login_to_add_to_cart'.tr());
+  }
+
   int? _extractProductIdFromWidget() {
     final p = widget.product;
     if (p is Map<String, dynamic>) {
@@ -183,7 +191,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       if (parsed != null) return parsed;
     }
 
-    // 3) جرّب slug لو كان رقم زي "840"
     final String? slug = map['slug']?.toString();
     if (slug != null) {
       final parsed = int.tryParse(slug);
@@ -202,71 +209,102 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     return defaultValue;
   }
 
-  // In your ProductDetailScreen, fix the addToCart method:
   Future<void> _addToCart() async {
+    if (_isAddingToCart) return;
+    setState(() => _isAddingToCart = true);
+
     try {
-      setState(() => _isAddingToCart = true);
-
-      final pid = _currentProductId();
-      if (pid == null) {
-        throw Exception('Product ID is null (details not loaded or missing)');
+      final token = await TokenService.getToken();
+      if (token == null) {
+        _showLoginSnack();
+        // اختياري: توجيه سريع لصفحة اللوجين
+        // Navigator.push(context, MaterialPageRoute(builder: (_) => const SignInScreen()));
+        return;
       }
 
-      int productIdToAdd;
-
-      // If there are attributes, resolve a variation first
-      final needsVariation = _attributeSets.isNotEmpty;
-      if (needsVariation) {
-        if (!_validateAttributes()) {
-          throw Exception('Please select all required attributes');
-        }
-
-        final attributes =
-            _selectedAttributes.values
-                .map((attr) => attr['id'] as int)
-                .toList();
-
-        final variation = await _productService.getProductVariation(
-          pid,
-          attributes,
-        );
-        if (variation == null || variation['id'] == null) {
-          throw Exception('product.invalid_combination'.tr());
-        }
-
-        productIdToAdd = (variation['id'] as num).toInt();
-      } else {
-        productIdToAdd = pid;
-      }
-
+      // نفّذي نداء الإضافة (كمثال)
       await CartService().addToCart(
-        productId: productIdToAdd,
-        quantity: _quantity, // use the single source of truth
+        productId: _productDetail['id'] as int,
+        quantity: 1,
       );
 
-      await _loadCartCount(); // refresh the badge
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Product added to cart successfully!'),
-            backgroundColor: AppColors.success,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to add product to cart: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
-      }
+      _showSnack('product.added_to_cart'.tr(), bg: AppColors.success);
+    } on AuthRequiredException {
+      _showLoginSnack();
+      // اختياري: فتح صفحة اللوجين
+      // Navigator.push(context, MaterialPageRoute(builder: (_) => const SignInScreen()));
+    } catch (_) {
+      _showSnack('cart.failed_to_add'.tr()); // رسالة عامة من الترجمة
     } finally {
       if (mounted) setState(() => _isAddingToCart = false);
     }
   }
+
+  // In your ProductDetailScreen, fix the addToCart method:
+  // Future<void> _addToCart() async {
+  //   try {
+  //     setState(() => _isAddingToCart = true);
+  //
+  //     final pid = _currentProductId();
+  //     if (pid == null) {
+  //       throw Exception('Product ID is null (details not loaded or missing)');
+  //     }
+  //
+  //     int productIdToAdd;
+  //
+  //     // If there are attributes, resolve a variation first
+  //     final needsVariation = _attributeSets.isNotEmpty;
+  //     if (needsVariation) {
+  //       if (!_validateAttributes()) {
+  //         throw Exception('Please select all required attributes');
+  //       }
+  //
+  //       final attributes =
+  //           _selectedAttributes.values
+  //               .map((attr) => attr['id'] as int)
+  //               .toList();
+  //
+  //       final variation = await _productService.getProductVariation(
+  //         pid,
+  //         attributes,
+  //       );
+  //       if (variation == null || variation['id'] == null) {
+  //         throw Exception('product.invalid_combination'.tr());
+  //       }
+  //
+  //       productIdToAdd = (variation['id'] as num).toInt();
+  //     } else {
+  //       productIdToAdd = pid;
+  //     }
+  //
+  //     await CartService().addToCart(
+  //       productId: productIdToAdd,
+  //       quantity: _quantity, // use the single source of truth
+  //     );
+  //
+  //     await _loadCartCount(); // refresh the badge
+  //
+  //     if (mounted) {
+  //       ScaffoldMessenger.of(context).showSnackBar(
+  //         const SnackBar(
+  //           content: Text('Product added to cart successfully!'),
+  //           backgroundColor: AppColors.success,
+  //         ),
+  //       );
+  //     }
+  //   } catch (e) {
+  //     if (mounted) {
+  //       ScaffoldMessenger.of(context).showSnackBar(
+  //         SnackBar(
+  //           content: Text('Failed to add product to cart: $e'),
+  //           backgroundColor: AppColors.error,
+  //         ),
+  //       );
+  //     }
+  //   } finally {
+  //     if (mounted) setState(() => _isAddingToCart = false);
+  //   }
+  // }
 
   // Fix the quantity controls:
   Widget _buildQuantityControls() {
@@ -302,7 +340,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('product.login_to_use_wishlist'.tr()),
+          content: Text(
+            'product.login_to_use_wishlist'.tr(),
+            style: kAppTextStyle(),
+          ),
           backgroundColor: AppColors.warning,
         ),
       );

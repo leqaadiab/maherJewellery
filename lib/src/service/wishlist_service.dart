@@ -48,6 +48,16 @@ class WishlistService extends BaseService {
   static Future<void> bootstrap() async {
     if (_bootstrapped) return;
     try {
+      // لو مفيش توكن، سيّب القايمة فاضية وخلاص
+      if (!await BaseService.hasToken()) {
+        _bootstrapped = true;
+        _idsCtrl.add(Set.of(_ids));
+        _countCtrl.add(_ids.length);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(_kCountKey, _ids.length);
+        return;
+      }
+
       final service = WishlistService();
       final res = await service.getWishlist();
       final items = (res['items'] as List?) ?? const [];
@@ -142,6 +152,10 @@ class WishlistService extends BaseService {
   // --------- API ----------
   Future<Map<String, dynamic>> getWishlist() async {
     try {
+      // لو ضيف: ارجع فاضي من غير ضرب API محمية
+      if (!await BaseService.hasToken()) {
+        return {'items': []};
+      }
       final response = await get(ApiPaths.wishlist);
       return _normalizeWishlistResponse(response);
     } catch (e) {
@@ -199,7 +213,15 @@ class WishlistService extends BaseService {
 
   static Future<int> getWishlistCount() async {
     try {
-      // طالما عندنا كاش، ارجعه بسرعة
+      // لو ما فيش توكن → صفر فوراً
+      if (!await BaseService.hasToken()) {
+        _countCtrl.add(0);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(_kCountKey, 0);
+        return 0;
+      }
+
+      // طالما عندنا bootstrap/كاش، ارجعه بسرعة
       if (_bootstrapped) return _ids.length;
 
       final service = WishlistService();

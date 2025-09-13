@@ -198,67 +198,67 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 ),
                 const SizedBox(height: 16),
               ],
-              Center(
-                child: Column(
-                  children: [
-                    GestureDetector(
-                      onTap: _isLoading ? null : _updateAvatar,
-                      child: Stack(
-                        children: [
-                          Container(
-                            width: 100,
-                            height: 100,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: AppColors.primary,
-                                width: 2,
-                              ),
-                              color: Colors.white,
-                              image:
-                                  avatarUrl.isNotEmpty
-                                      ? DecorationImage(
-                                        image: NetworkImage(avatarUrl),
-                                        fit: BoxFit.cover,
-                                      )
-                                      : null,
-                            ),
-                            child:
-                                avatarUrl.isEmpty
-                                    ? const Icon(Icons.person, size: 48)
-                                    : null,
-                          ),
-                          Positioned(
-                            right: 0,
-                            bottom: 0,
-                            child: Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: const BoxDecoration(
-                                color: Colors.black,
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.edit,
-                                color: Colors.white,
-                                size: 20,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Tap to change profile picture',
-                      style: kAppTextStyle(
-                        fontSize: 14,
-                        color: AppColors.getSecondaryTextColor(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 32),
+              // Center(
+              //   child: Column(
+              //     children: [
+              //       GestureDetector(
+              //         onTap: _isLoading ? null : _updateAvatar,
+              //         child: Stack(
+              //           children: [
+              //             Container(
+              //               width: 100,
+              //               height: 100,
+              //               decoration: BoxDecoration(
+              //                 shape: BoxShape.circle,
+              //                 border: Border.all(
+              //                   color: AppColors.primary,
+              //                   width: 2,
+              //                 ),
+              //                 color: Colors.white,
+              //                 image:
+              //                     avatarUrl.isNotEmpty
+              //                         ? DecorationImage(
+              //                           image: NetworkImage(avatarUrl),
+              //                           fit: BoxFit.cover,
+              //                         )
+              //                         : null,
+              //               ),
+              //               child:
+              //                   avatarUrl.isEmpty
+              //                       ? const Icon(Icons.person, size: 48)
+              //                       : null,
+              //             ),
+              //             Positioned(
+              //               right: 0,
+              //               bottom: 0,
+              //               child: Container(
+              //                 padding: const EdgeInsets.all(8),
+              //                 decoration: const BoxDecoration(
+              //                   color: Colors.black,
+              //                   shape: BoxShape.circle,
+              //                 ),
+              //                 child: const Icon(
+              //                   Icons.edit,
+              //                   color: Colors.white,
+              //                   size: 20,
+              //                 ),
+              //               ),
+              //             ),
+              //           ],
+              //         ),
+              //       ),
+              //       const SizedBox(height: 16),
+              //       Text(
+              //         'Tap to change profile picture',
+              //         style: kAppTextStyle(
+              //           fontSize: 14,
+              //           color: AppColors.getSecondaryTextColor(context),
+              //         ),
+              //       ),
+              //     ],
+              //   ),
+              // ),
+              // const SizedBox(height: 32),
 
               // Full name
               Text(
@@ -284,6 +284,35 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             : null,
               ),
 
+              const SizedBox(height: 24),
+              // Email (optional)
+              Text(
+                'Email',
+                style: kAppTextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.getPrimaryTextColor(context),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                controller: _emailController,
+                keyboardType: TextInputType.emailAddress,
+                style: kAppTextStyle(
+                  fontSize: 16,
+                  color: AppColors.getPrimaryTextColor(context),
+                ),
+                decoration: _inputDecoration(context, 'Enter your email'),
+                validator: (value) {
+                  if (value != null && value.trim().isNotEmpty) {
+                    final ok = RegExp(
+                      r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$',
+                    ).hasMatch(value.trim());
+                    if (!ok) return 'Please enter a valid email';
+                  }
+                  return null;
+                },
+              ),
               const SizedBox(height: 24),
 
               // New password (optional)
@@ -314,72 +343,44 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
               const SizedBox(height: 24),
 
-              // Email (optional)
-              Text(
-                'Email',
-                style: kAppTextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _emailController,
-                keyboardType: TextInputType.emailAddress,
-                style: kAppTextStyle(
-                  fontSize: 16,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-                decoration: _inputDecoration(context, 'Enter your email'),
-                validator: (value) {
-                  if (value != null && value.trim().isNotEmpty) {
-                    final ok = RegExp(
-                      r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$',
-                    ).hasMatch(value.trim());
-                    if (!ok) return 'Please enter a valid email';
-                  }
-                  return null;
-                },
-              ),
-
-              const SizedBox(height: 24),
+              // const SizedBox(height: 24),
 
               // Phone (optional)
-              Text(
-                'Phone',
-                style: kAppTextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _phoneController,
-                keyboardType: TextInputType.phone,
-                style: kAppTextStyle(
-                  fontSize: 16,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-                decoration: _inputDecoration(
-                  context,
-                  'Enter your phone number',
-                ),
-              ),
+              // Text(
+              //   'Phone',
+              //   style: kAppTextStyle(
+              //     fontSize: 14,
+              //     fontWeight: FontWeight.w500,
+              //     color: AppColors.getPrimaryTextColor(context),
+              //   ),
+              // ),
+              // const SizedBox(height: 8),
+              // TextFormField(
+              //   controller: _phoneController,
+              //   keyboardType: TextInputType.phone,
+              //   style: kAppTextStyle(
+              //     fontSize: 16,
+              //     color: AppColors.getPrimaryTextColor(context),
+              //   ),
+              //   decoration: _inputDecoration(
+              //     context,
+              //     'Enter your phone number',
+              //   ),
+              // ),
 
-              const SizedBox(height: 24),
-
+              // const SizedBox(height: 24),
+              //
               // DOB (optional)
-              Text(
-                'Date of Birth',
-                style: kAppTextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-              ),
-              const SizedBox(height: 8),
+              // Text(
+              //   'Date of Birth',
+              //   style: kAppTextStyle(
+              //     fontSize: 14,
+              //     fontWeight: FontWeight.w500,
+              //     color: AppColors.getPrimaryTextColor(context),
+              //   ),
+              // ),
+
+              /* const SizedBox(height: 8),
               TextFormField(
                 controller: _dobController,
                 readOnly: true,
@@ -449,8 +450,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   }
                   return null;
                 },
-              ),
-
+              ),*/
               const SizedBox(height: 32),
 
               SizedBox(

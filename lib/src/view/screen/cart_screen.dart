@@ -49,50 +49,60 @@ class _CartScreenState extends State<CartScreen> {
     _loadCart();
   }
 
-  String _buildImageUrl(String imageFilename) {
-    if (imageFilename.isEmpty) return '';
-    if (imageFilename.startsWith('http://') ||
-        imageFilename.startsWith('https://')) {
-      return imageFilename;
-    }
-    const base = 'https://maherjewellery.com.sa:4000';
-    return '$base/uploads/${imageFilename.replaceAll('"', '').trim()}';
+  // ===== Images helpers (absolute/relative) =====
+  String _toAbsolute(String? pathOrUrl) {
+    if (pathOrUrl == null) return '';
+    final v = pathOrUrl.trim().replaceAll('"', '');
+    if (v.isEmpty) return '';
+    final lo = v.toLowerCase();
+    if (lo.startsWith('http://') || lo.startsWith('https://')) return v;
+
+    // relative -> use imagesBaseUrl from AppConfig
+    final normalized = v.startsWith('/') ? v.substring(1) : v;
+    return '${AppConfig.imagesBaseUrl}/$normalized';
   }
 
   List<String> _extractImages(dynamic imagesData) {
     if (imagesData == null) return [];
     try {
       if (imagesData is String) {
-        final List<dynamic> parsed = jsonDecode(imagesData);
-        return parsed.map((e) => _buildImageUrl(e.toString())).toList();
+        final parsed = jsonDecode(imagesData);
+        if (parsed is List) {
+          return parsed.map((e) => _toAbsolute(e.toString())).toList();
+        }
+        // string but not json array -> treat as single filename
+        return [_toAbsolute(imagesData)];
       }
       if (imagesData is List) {
-        return imagesData.map((e) => _buildImageUrl(e.toString())).toList();
+        return imagesData.map((e) => _toAbsolute(e.toString())).toList();
       }
-    } catch (_) {}
+    } catch (_) {
+      // not a json array -> single path
+      return [_toAbsolute(imagesData.toString())];
+    }
     return [];
   }
 
   Future<void> _loadCart() async {
-    if (!mounted) return; // لو الشاشة مش موجودة خلاص
+    if (!mounted) return;
     setState(() => _isLoading = true);
 
     try {
-      final cart = await _cartService.getMyCartSummary();
-      final items = await _cartService.getMyCartItemsForUi();
+      final cart = await _cartService.getMyCartSummary(); // null for guest
+      final items = await _cartService.getMyCartItemsForUi(); // [] for guest
 
       if (!mounted) return;
       setState(() {
         _cartItems = items;
         _itemCount = items.length;
-
         final totalStr = cart?['total']?.toString() ?? '0';
         _cartTotal = double.tryParse(totalStr) ?? 0.0;
+        _error = '';
       });
     } catch (e) {
-      debugPrint("Error loading cart: $e");
       if (!mounted) return;
       setState(() {
+        // الضيف أو 401 مش لازم يبقى Error UI — لكن لو حصل خطأ فعلي هيظهر هنا
         _cartItems = [];
         _itemCount = 0;
         _cartTotal = 0.0;
@@ -121,10 +131,8 @@ class _CartScreenState extends State<CartScreen> {
       setState(() {
         _cartItems = items;
         _itemCount = items.length;
-
         final totalStr = cart?['total']?.toString() ?? '0';
         _cartTotal = double.tryParse(totalStr) ?? 0.0;
-
         _isLoading = false;
       });
     } catch (e) {
@@ -155,21 +163,21 @@ class _CartScreenState extends State<CartScreen> {
   void _setupCartCountListener() {
     _cartCountSubscription = CartService.cartCountStream.listen((newCount) {
       _lastCartCount = newCount;
-      if (mounted) _loadCart(); // <= was _loadCartItems(...)
+      if (mounted) _loadCart();
     });
   }
 
   void _setupCurrencyChangeListener() {
     _currencyChangeSubscription = CurrencyChangeService.currencyChangeStream
         .listen((_) {
-          if (mounted) _loadCart(); // <= was _loadCartItems(...)
+          if (mounted) _loadCart();
         });
   }
 
   void _setupLanguageChangeListener() {
     _languageChangeSubscription = LanguageChangeService.languageChangeStream
         .listen((_) {
-          if (mounted) _loadCart(); // <= was _loadCartItems(...)
+          if (mounted) _loadCart();
         });
   }
 
@@ -344,7 +352,7 @@ class _CartScreenState extends State<CartScreen> {
   Widget _buildCartContent() {
     return Column(
       children: [
-        // Free shipping banner
+        // Top strip
         Container(
           width: double.infinity,
           decoration: BoxDecoration(
@@ -354,46 +362,10 @@ class _CartScreenState extends State<CartScreen> {
               bottomRight: Radius.circular(10),
             ),
           ),
-          child: Column(
-            children: [
-              Container(
-                height: 10,
-                decoration: const BoxDecoration(
-                  color: AppColors.primary,
-                  borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(10),
-                    bottomRight: Radius.circular(10),
-                  ),
-                ),
-              ),
-              if (_translationExists('cart.free_shipping')) ...[
-                const SizedBox(height: 10),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.local_shipping_outlined,
-                      color: AppColors.getCardBackgroundColor(context),
-                      size: 18,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'cart.free_shipping'.tr(),
-                      style: kAppTextStyle(
-                        color: AppColors.getCardBackgroundColor(context),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-              ],
-            ],
-          ),
+          child: Container(height: 10, color: AppColors.primary),
         ),
 
-        // Cart items list
+        // Cart items + bottom
         Expanded(
           child: Column(
             children: [
@@ -404,7 +376,6 @@ class _CartScreenState extends State<CartScreen> {
                   itemBuilder: (context, index) {
                     final item = _cartItems[index];
                     final product = item['productsId'] ?? {};
-
                     return Column(
                       children: [
                         _buildCartItem(item, product),
@@ -414,8 +385,6 @@ class _CartScreenState extends State<CartScreen> {
                   },
                 ),
               ),
-
-              // Bottom section with totals and checkout
               _buildBottomSection(),
             ],
           ),
@@ -431,12 +400,12 @@ class _CartScreenState extends State<CartScreen> {
     final price = item['price']?.toString() ?? '0';
     final quantity = item['quantity'] as int? ?? 1;
 
-    // final imageUrl = _getFirstImage(imagesData);
-    final variant = _buildVariantText(product);
-    final priceFormatted = _formatPrice(price);
-    // final product = item['productsId'] as Map<String, dynamic>? ?? {};
     final images = _extractImages(product['images']);
     final imageUrl = images.isNotEmpty ? images.first : '';
+
+    final variant = _buildVariantText(product);
+    final priceFormatted = _formatPrice(price);
+
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -460,13 +429,12 @@ class _CartScreenState extends State<CartScreen> {
               child: Image.network(
                 imageUrl,
                 fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return Icon(
-                    Icons.image_not_supported_outlined,
-                    color: AppColors.getHintTextColor(context),
-                    size: 24,
-                  );
-                },
+                errorBuilder:
+                    (context, error, stackTrace) => Icon(
+                      Icons.image_not_supported_outlined,
+                      color: AppColors.getHintTextColor(context),
+                      size: 24,
+                    ),
               ),
             ),
           ),
@@ -513,18 +481,13 @@ class _CartScreenState extends State<CartScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            priceFormatted,
-                            style: kAppTextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        priceFormatted,
+                        style: kAppTextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primary,
+                        ),
                       ),
                     ),
 
@@ -540,7 +503,6 @@ class _CartScreenState extends State<CartScreen> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          // Decrease button
                           SizedBox(
                             width: 30,
                             height: 30,
@@ -553,12 +515,9 @@ class _CartScreenState extends State<CartScreen> {
                                     quantity,
                                     quantity - 1,
                                   ),
-
                               padding: EdgeInsets.zero,
                             ),
                           ),
-
-                          // Quantity display
                           Container(
                             width: 40,
                             alignment: Alignment.center,
@@ -570,8 +529,6 @@ class _CartScreenState extends State<CartScreen> {
                               ),
                             ),
                           ),
-
-                          // Increase button
                           SizedBox(
                             width: 30,
                             height: 30,
@@ -584,7 +541,6 @@ class _CartScreenState extends State<CartScreen> {
                                     quantity,
                                     quantity + 1,
                                   ),
-
                               padding: EdgeInsets.zero,
                             ),
                           ),
@@ -647,7 +603,7 @@ class _CartScreenState extends State<CartScreen> {
         padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
         child: Column(
           children: [
-            // Totals section
+            // Totals
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
@@ -657,7 +613,6 @@ class _CartScreenState extends State<CartScreen> {
               ),
               child: Column(
                 children: [
-                  // Subtotal
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -680,12 +635,9 @@ class _CartScreenState extends State<CartScreen> {
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 8),
                   const Divider(),
                   const SizedBox(height: 8),
-
-                  // Total
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -713,7 +665,7 @@ class _CartScreenState extends State<CartScreen> {
 
             const SizedBox(height: 16),
 
-            // Checkout button
+            // Checkout
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
@@ -750,27 +702,21 @@ class _CartScreenState extends State<CartScreen> {
       final caliber = product['calibersId'];
       if (caliber is Map<String, dynamic>) {
         final caliberName = caliber['name'];
-        if (caliberName != null) {
-          variants.add(caliberName.toString());
-        }
+        if (caliberName != null) variants.add('$caliberName');
       }
 
       final color = product['colorsId'];
       if (color is Map<String, dynamic>) {
         final colorName = color['name'];
-        if (colorName != null) {
-          variants.add(colorName.toString());
-        }
+        if (colorName != null) variants.add('$colorName');
       }
 
       final stones = product['stones'];
-      if (stones is List<dynamic> && stones.isNotEmpty) {
+      if (stones is List && stones.isNotEmpty) {
         final firstStone = stones.first;
         if (firstStone is Map<String, dynamic>) {
           final stoneName = firstStone['name'];
-          if (stoneName != null) {
-            variants.add(stoneName.toString());
-          }
+          if (stoneName != null) variants.add('$stoneName');
         }
       }
     }
@@ -782,7 +728,7 @@ class _CartScreenState extends State<CartScreen> {
     try {
       final amount = double.parse(price);
       return '${amount.toStringAsFixed(2)} SAR';
-    } catch (e) {
+    } catch (_) {
       return '0.00 SAR';
     }
   }
@@ -803,7 +749,13 @@ class _CartScreenState extends State<CartScreen> {
         currentQty: currentQty,
         newQty: newQty,
       );
-      await _loadCart(); // refresh totals + items from server
+      await _loadCart();
+    } on AuthRequiredException {
+      if (!mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const SignInScreen()),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -903,11 +855,9 @@ class _CartScreenState extends State<CartScreen> {
     setState(() => _deletingItems.add(rowId));
 
     try {
-      await _cartService.removeCartItem(
-        cartItemId,
-      ); // time-bounded + verify inside service
-      await _cartService.syncBadgeWithServer(); // refresh badge (cheap)
-      await _loadCart(); // refresh list
+      await _cartService.removeCartItem(cartItemId);
+      await _cartService.syncBadgeWithServer();
+      await _loadCart();
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -917,7 +867,14 @@ class _CartScreenState extends State<CartScreen> {
           ),
         );
       }
-    } catch (e) {
+    } on AuthRequiredException {
+      if (mounted) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (context) => const SignInScreen()),
+        );
+      }
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -951,10 +908,11 @@ class _CartScreenState extends State<CartScreen> {
   Future<void> _proceedToCheckout() async {
     final navigator = Navigator.of(context);
     navigator.push(
-      MaterialPageRoute(builder: (context) => CheckoutScreen(cartId: '')),
+      MaterialPageRoute(builder: (context) => const CheckoutScreen(cartId: '')),
     );
   }
 
+  // ===== Skeletons =====
   Widget _buildLoadingState() {
     return Column(
       children: [
@@ -1092,58 +1050,22 @@ class _CartScreenState extends State<CartScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: 80,
-                            height: 16,
-                            decoration: BoxDecoration(
-                              color: AppColors.getSkeletonColor(context),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                          ),
-                        ],
+                    Container(
+                      width: 80,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: AppColors.getSkeletonColor(context),
+                        borderRadius: BorderRadius.circular(8),
                       ),
                     ),
                     Container(
                       height: 30,
+                      width: 94,
                       decoration: BoxDecoration(
                         border: Border.all(
                           color: AppColors.getBorderColor(context),
                         ),
                         borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 26,
-                            height: 26,
-                            decoration: BoxDecoration(
-                              color: AppColors.getSurfaceColor(context),
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                          ),
-                          Container(
-                            width: 28,
-                            height: 13,
-                            margin: const EdgeInsets.symmetric(horizontal: 6),
-                            decoration: BoxDecoration(
-                              color: AppColors.getSkeletonColor(context),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
-                          Container(
-                            width: 26,
-                            height: 26,
-                            decoration: BoxDecoration(
-                              color: AppColors.getSurfaceColor(context),
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                          ),
-                        ],
                       ),
                     ),
                   ],

@@ -16,12 +16,9 @@ class ProductService extends BaseService {
   final UserService _userService = UserService();
   static const String _recentlyViewedKey = 'recently_viewed_products';
   static const int _maxRecentlyViewed = 20;
-  // ===== Debug helpers =====
-  static const bool kApiDebug = true; // طفّي/شغّل اللوجز
 
-  void apiLog(String msg) {
-    if (kApiDebug) debugPrint('[API] $msg');
-  }
+  // ===== Debug helpers =====
+  static const bool kApiDebug = true;
 
   String prettyJson(Object? o) {
     try {
@@ -38,19 +35,16 @@ class ProductService extends BaseService {
 
   Map<String, dynamic> _mapCommentToReviewJson(
     Map<String, dynamic> item, {
-    String? fallbackUserName, // optional: pass current user's name if you want
+    String? fallbackUserName,
   }) {
-    // Try all common locations for the user object
     final dynamic uRaw = item['userId'] ?? item['user'] ?? item['user_id'];
     final Map<String, dynamic>? user =
         (uRaw is Map) ? Map<String, dynamic>.from(uRaw) : null;
 
     String _s(dynamic v) => v?.toString() ?? '';
 
-    // Pick the best available display name
     String _pickUserName() {
       if (user != null) {
-        // Try most specific keys first
         final direct = _s(
           user['fullName'] ??
               user['full_name'] ??
@@ -60,26 +54,22 @@ class ProductService extends BaseService {
         );
         if (direct.isNotEmpty) return direct;
 
-        // Fallback to first + last name
         final first = _s(user['firstName'] ?? user['first_name']);
         final last = _s(user['lastName'] ?? user['last_name']);
         final both = ('$first $last').trim();
         if (both.isNotEmpty) return both;
       }
 
-      // Some backends might send it at root level
       final root = _s(item['userName'] ?? item['username'] ?? item['name']);
       if (root.isNotEmpty) return root;
 
-      // Final optional fallback (eg. pass current signed-in user's name)
       if (fallbackUserName != null && fallbackUserName.trim().isNotEmpty) {
         return fallbackUserName.trim();
       }
 
-      return ''; // let UI decide to show 'Guest' if empty
+      return '';
     }
 
-    // dates & rating from multiple key styles
     final dynamic created =
         item['createdAt'] ?? item['created_at'] ?? item['updatedAt'];
     final int star = () {
@@ -88,7 +78,6 @@ class ProductService extends BaseService {
       return int.tryParse(_s(v)) ?? 0;
     }();
 
-    // Optional images normalization (safe default = empty)
     List<Map<String, dynamic>> _normalizeImages(dynamic imgs) {
       if (imgs is List) {
         return imgs
@@ -121,31 +110,25 @@ class ProductService extends BaseService {
   // -------------------- Utils --------------------
   String _toAbsolute(String? pathOrUrl) {
     if (pathOrUrl == null || pathOrUrl.isEmpty) return '';
-    final lower = pathOrUrl.toLowerCase();
-    if (lower.startsWith('http://') || lower.startsWith('https://')) {
-      return pathOrUrl;
-    }
+    final lo = pathOrUrl.toLowerCase();
+    if (lo.startsWith('http://') || lo.startsWith('https://')) return pathOrUrl;
     final cleaned =
         pathOrUrl.startsWith('/') ? pathOrUrl.substring(1) : pathOrUrl;
-    // AppConfig.filesBaseUrl لازم يكون زي: https://maherjewellery.com.sa:4000/uploads
-    return '${AppConfig.filesBaseUrl}/$cleaned';
+    return '${AppConfig.imagesBaseUrl}/$cleaned';
   }
 
-  // ------------ time helpers ------------
   String _toIsoUtc(dynamic v) {
-    // accepts DateTime/String/null and returns ISO-8601 string in UTC
     if (v == null) return '';
     if (v is DateTime) return v.toUtc().toIso8601String();
     final s = v.toString();
     try {
       return DateTime.parse(s).toUtc().toIso8601String();
     } catch (_) {
-      return s; // fallback to raw string if parse fails
+      return s;
     }
   }
 
   String _toIsoLocal(dynamic v) {
-    // same input, but converted to device local tz
     if (v == null) return '';
     if (v is DateTime) return v.toLocal().toIso8601String();
     final s = v.toString();
@@ -156,13 +139,11 @@ class ProductService extends BaseService {
     }
   }
 
-  static final Map<int, Map<String, num>> _ratingCache =
-      {}; // { id: {avg, count} }
+  static final Map<int, Map<String, num>> _ratingCache = {};
 
   Future<Map<String, num>?> getRatingForProductCached(int id) async {
     if (_ratingCache.containsKey(id)) return _ratingCache[id];
 
-    // استخدم دالة الريفيوز الحالية
     final resp = await getProductReviewsByProductId(id);
     final List reviews = (resp['reviews'] is List) ? resp['reviews'] : const [];
 
@@ -183,7 +164,6 @@ class ProductService extends BaseService {
     return _ratingCache[id];
   }
 
-  // اختياري: نحدث الكاش بعد إرسال تقييم جديد من شاشة التفاصيل
   void upsertRatingInCache(int productId, double avg, int count) {
     _ratingCache[productId] = {'avg': avg, 'count': count};
   }
@@ -235,7 +215,6 @@ class ProductService extends BaseService {
     final String slug =
         (item['slug']?.toString() ?? item['id']?.toString() ?? '');
 
-    // ⬅️ جديد: حاول تقرأ أي مفاتيح تقييم متاحة
     final double reviewsAvg = _toDouble(
       item['reviews_avg'] ??
           item['reviewsAvg'] ??
@@ -269,7 +248,6 @@ class ProductService extends BaseService {
       'price_formatted': price.toStringAsFixed(2),
       'original_price': null,
       'original_price_formatted': '',
-      // ⬅️ استخدم القيم المقروءة إن وجدت، وإلا تبقى صفر
       'reviews_avg': reviewsAvg,
       'reviews_count': reviewsCount,
       'image_url': images.isNotEmpty ? images.first : mainImage,
@@ -331,24 +309,62 @@ class ProductService extends BaseService {
   // -------------------- Listing/Search --------------------
   Future<Map<String, dynamic>> searchDashboardProducts({
     Map<String, dynamic>? filter,
-    String? order,
+    String?
+    order, // 'default_sorting' | 'price_asc' | 'price_desc' | 'date_desc' | 'date_asc'
     int page = 1,
     int limit = 10,
   }) async {
     final endpoint = '${ApiPaths.productsSearch}?limit=$limit&page=$page';
 
-    // 🔧 فلترة أي مفاتيح غير مدعومة في /api/products/search
+    // -------- helpers --------
+    int? _toInt(dynamic v) => v is int ? v : int.tryParse('$v');
+    double? _toDouble(dynamic v) =>
+        v is num ? v.toDouble() : double.tryParse('$v');
+
+    // map order -> (sortCol, sortType)
+    String? sortCol;
+    String? sortType;
+    switch (order) {
+      case 'price_asc':
+        sortCol = 'price';
+        sortType = 'ASC';
+        break;
+      case 'price_desc':
+        sortCol = 'price';
+        sortType = 'DESC';
+        break;
+      case 'date_desc':
+        sortCol = 'createdAt';
+        sortType = 'DESC';
+        break;
+      case 'date_asc':
+        sortCol = 'createdAt';
+        sortType = 'ASC';
+        break;
+      default:
+        sortCol = null;
+        sortType = null;
+    }
+
     Map<String, dynamic> _sanitize(Map<String, dynamic> src) {
       final m = Map<String, dynamic>.from(src);
 
-      // ممنوعين هنا: فلترة محلية فقط في الكاتيجوري
-      m.remove('colorId');
-      m.remove('stoneId');
+      // ========== Normalize keys ==========
+      // colors
+      if (m.containsKey('colorId') && m['colorId'] != null) {
+        m['colorsId'] = m['colorId'];
+        m.remove('colorId');
+      }
+      // stones
+      if (m.containsKey('stoneId') && m['stoneId'] != null) {
+        m['stones'] = m['stoneId'];
+        m.remove('stoneId');
+      }
 
-      // شيل nulls و Lists فاضية
+      // remove nulls & empty lists
       m.removeWhere((k, v) => v == null || (v is List && v.isEmpty));
 
-      // لو القيم جاية Strings حوّلها لأرقام لو لازمة (brands / categories)
+      // ensure ids lists are ints
       for (final key in ['brands', 'categories']) {
         if (m[key] is List) {
           m[key] =
@@ -359,58 +375,118 @@ class ProductService extends BaseService {
         }
       }
 
-      // min/max لازم يكونوا أرقام
-      if (m['min_price'] != null) {
-        m['min_price'] =
-            (m['min_price'] is num)
-                ? m['min_price']
-                : double.tryParse('${m['min_price']}');
+      // colorsId / stones can be single int or list – normalize single value to int
+      if (m['colorsId'] != null && m['colorsId'] is! List) {
+        final v = _toInt(m['colorsId']);
+        if (v != null) m['colorsId'] = v;
       }
-      if (m['max_price'] != null) {
-        m['max_price'] =
-            (m['max_price'] is num)
-                ? m['max_price']
-                : double.tryParse('${m['max_price']}');
+      if (m['stones'] != null && m['stones'] is! List) {
+        final v = _toInt(m['stones']);
+        if (v != null) m['stones'] = v;
+      }
+
+      // price range – send both snakeCase & camelCase like category endpoint
+      final min = _toDouble(m['min_price'] ?? m['minPrice']);
+      final max = _toDouble(m['max_price'] ?? m['maxPrice']);
+      m.remove('min_price');
+      m.remove('minPrice');
+      m.remove('max_price');
+      m.remove('maxPrice');
+      if (min != null) {
+        m['min_price'] = min;
+        m['minPrice'] = min;
+      }
+      if (max != null) {
+        m['max_price'] = max;
+        m['maxPrice'] = max;
       }
 
       return m;
     }
 
-    final Map<String, dynamic> body = {};
-    if (filter != null && filter.isNotEmpty) body.addAll(_sanitize(filter));
-    if (order != null && order.isNotEmpty) {
-      body['sort'] = order;
-      body['sort-by'] = order;
+    Map<String, dynamic> _buildBody({bool withSort = true}) {
+      final body = <String, dynamic>{};
+
+      if (filter != null && filter.isNotEmpty) {
+        body.addAll(_sanitize(filter));
+      }
+
+      // بعض البيئات بتحب وجود available=true
+      body['available'] = true;
+
+      // أحيانًا الـ API يقبل هذه المفاتيح للفلاتر أيضًا
+      if (body.containsKey('stones')) {
+        // أرسل نسخة stonesId كمان احتياطيًا
+        body['stonesId'] = body['stones'];
+      }
+
+      if (withSort && sortCol != null && sortType != null) {
+        // نفس أسلوب التصنيفات
+        body['sortCol'] = sortCol;
+        body['sortType'] = sortType;
+        // ونسخ توافقية لو الخلفية تقرأها
+        body['sort'] = order;
+        body['sort-by'] = order;
+      } else if (withSort && order != null && order != 'default_sorting') {
+        // fallback بسيط
+        body['sort'] = order;
+        body['sort-by'] = order;
+      }
+
+      return body;
     }
 
-    final raw = await post(endpoint, body);
-    // ... (باقي الدالة كما هي)
+    // -------- try request with graceful fallbacks --------
+    Future<Map<String, dynamic>> _doPost(Map<String, dynamic> body) async {
+      final raw = await post(endpoint, body);
 
-    final data = (raw['data'] ?? {}) as Map<String, dynamic>;
-    final items = List<Map<String, dynamic>>.from(data['items'] ?? []);
-    final meta = Map<String, dynamic>.from(data['meta'] ?? {});
+      final data = (raw['data'] ?? {}) as Map<String, dynamic>;
+      final items = List<Map<String, dynamic>>.from(data['items'] ?? []);
+      final meta = Map<String, dynamic>.from(data['meta'] ?? {});
 
-    final List<Product> products =
-        items
-            .map((e) => Product.fromJson(_mapMaherItemToProductJson(e)))
-            .toList();
+      final List<Product> products =
+          items
+              .map((e) => Product.fromJson(_mapMaherItemToProductJson(e)))
+              .toList();
 
-    final int total = (meta['totalItems'] ?? products.length) as int;
-    final int perPage = (meta['itemsPerPage'] ?? limit) as int;
-    final int current = (meta['currentPage'] ?? page) as int;
-    final int lastPage =
-        (meta['totalPages'] ?? (total / perPage).ceil()) as int;
+      final int total = (meta['totalItems'] ?? products.length) as int;
+      final int perPage = (meta['itemsPerPage'] ?? limit) as int;
+      final int current = (meta['currentPage'] ?? page) as int;
+      final int lastPage =
+          (meta['totalPages'] ?? (total / perPage).ceil()) as int;
 
-    return {
-      'data': products,
-      'meta': {
-        'total': total,
-        'last_page': lastPage,
-        'current_page': current,
-        'per_page': perPage,
-      },
-      'links': {},
-    };
+      return {
+        'data': products,
+        'meta': {
+          'total': total,
+          'last_page': lastPage,
+          'current_page': current,
+          'per_page': perPage,
+        },
+        'links': {},
+      };
+    }
+
+    // 1) المحاولة الأساسية (فرز + price duplicates + stones/colors)
+    try {
+      return await _doPost(_buildBody(withSort: true));
+    } catch (_) {
+      // 2) جرّب بدون مفاتيح sortCol/sortType (بعض البيئات لا تقبلها في هذا الإندبوينت)
+      try {
+        final b = _buildBody(withSort: false);
+        if (order != null && order != 'default_sorting') {
+          b['sort'] = order;
+          b['sort-by'] = order;
+        }
+        return await _doPost(b);
+      } catch (_) {
+        // 3) جرّب بدون الفرز نهائيًا (لو هو سبب 500)
+        final b = _buildBody(withSort: false);
+        b.remove('sort');
+        b.remove('sort-by');
+        return await _doPost(b);
+      }
+    }
   }
 
   Future<Map<String, dynamic>> getAllProducts({
@@ -439,10 +515,7 @@ class ProductService extends BaseService {
       throw Exception('Unexpected product detail response');
     }
 
-    // طبّع البيانات واستخدم روابط صور مطلقة
     final mapped = _mapMaherItemToProductJson(item);
-
-    // لو الـ API بترجع "categores" بدل "categories" سيبها في الـ detail علشان الشاشة تستخدمها
     final categories =
         (item['categories'] ?? item['categores']) as List? ?? const [];
 
@@ -457,7 +530,6 @@ class ProductService extends BaseService {
     };
   }
 
-  // (اختياري) فتح بالتعرّف على id مباشرة
   Future<Map<String, dynamic>> getProductDetailById(String id) async {
     final res = await get('/api/products/$id');
     final data = Map<String, dynamic>.from(res['data'] ?? {});
@@ -485,7 +557,6 @@ class ProductService extends BaseService {
         'short_description': data['descriptionEn'] ?? data['description'] ?? '',
         'image_with_sizes': {'origin': images},
         'image': images.isNotEmpty ? images.first : null,
-
         'reviews_avg': 0.0,
         'reviews_count': 0,
         'is_out_of_stock': out,
@@ -495,7 +566,6 @@ class ProductService extends BaseService {
                 ? '<span class="stock out-of-stock">Out of stock</span>'
                 : '<span class="stock in-stock">In stock</span>',
         'product_options': <dynamic>[],
-        // مرّر التصنيفات بنفس اسم Feld اللي الشاشة هتقرأه
         'categories':
             (data['categories'] ?? data['categores']) as List? ?? const [],
       },
@@ -562,7 +632,6 @@ class ProductService extends BaseService {
       final res = await get(endpoint);
       debugPrint('Raw reviews response: ${res.toString()}');
 
-      // Handle different response formats
       List<dynamic> reviewsList = [];
 
       if (res is List) {
@@ -575,14 +644,9 @@ class ProductService extends BaseService {
         }
       }
 
-      // Get current user info properly
       final currentUserInfo = await _userService.getCurrentUserInfo();
       final currentUserName = currentUserInfo['fullName']?.toString() ?? '';
-      final currentUserId = currentUserInfo['id'] as int?;
 
-      debugPrint('Current user info: $currentUserInfo');
-
-      // Process each review
       final List<Map<String, dynamic>> normalizedReviews = [];
 
       for (final review in reviewsList) {
@@ -592,7 +656,6 @@ class ProductService extends BaseService {
           review,
         );
 
-        // If userId is null, try to enrich with user info
         if (reviewData['userId'] == null && currentUserName.isNotEmpty) {
           reviewData['_user_name_fallback'] = currentUserName;
           debugPrint('Added fallback user name: $currentUserName');
@@ -611,15 +674,12 @@ class ProductService extends BaseService {
     }
   }
 
-  // NEW METHOD: Get user name from cart response
   Future<String> _getCurrentUserNameFromCart() async {
     try {
-      // Use your cart service to get user info
       final cartService = CartService();
       final cartSummary = await cartService.getMyCartSummary();
 
       if (cartSummary != null) {
-        // Extract user info from cart response
         final usersId = cartSummary['usersId'];
         if (usersId is Map<String, dynamic>) {
           final userName = (usersId['fullName'] ?? '').toString().trim();
@@ -630,7 +690,6 @@ class ProductService extends BaseService {
         }
       }
 
-      // Fallback to TokenService if cart doesn't have user info
       final tokenUserName = await TokenService.getUserFullName();
       return tokenUserName ?? '';
     } catch (e) {
@@ -646,7 +705,6 @@ class ProductService extends BaseService {
     required String comment,
   }) async {
     try {
-      // Get current user info before submitting
       final currentUserInfo = await _userService.getCurrentUserInfo();
       final currentUserId = currentUserInfo['id'] as int?;
       final currentUserName = currentUserInfo['fullName']?.toString() ?? '';
@@ -657,7 +715,6 @@ class ProductService extends BaseService {
         'comment': comment,
       });
 
-      // Store the review locally with user info for future reference
       if (currentUserId != null && res['id'] != null) {
         await _storeUserReviewRelationship(
           res['id'] as int,
@@ -666,7 +723,6 @@ class ProductService extends BaseService {
         );
       }
 
-      // Create a normalized review response for immediate UI update
       final normalizedReview = {
         'id': res['id'],
         'star': rating,
@@ -680,7 +736,7 @@ class ProductService extends BaseService {
 
       return {
         'raw': res,
-        'normalized': normalizedReview, // Add normalized review
+        'normalized': normalizedReview,
         'userName': currentUserName,
       };
     } catch (e) {
@@ -689,7 +745,6 @@ class ProductService extends BaseService {
     }
   }
 
-  // Store user-review relationship locally
   Future<void> _storeUserReviewRelationship(
     int reviewId,
     int userId,
@@ -711,7 +766,6 @@ class ProductService extends BaseService {
     }
   }
 
-  // Get stored user info for a review
   Future<Map<String, dynamic>> _getUserInfoForReview(int reviewId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -726,7 +780,6 @@ class ProductService extends BaseService {
     return {};
   }
 
-  // Store reviews locally to supplement API responses
   void _storeReviewLocally(int productId, Map<String, dynamic> review) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -739,7 +792,6 @@ class ProductService extends BaseService {
     }
   }
 
-  // Get locally stored reviews to supplement API responses
   Future<List<Map<String, dynamic>>> _getLocalReviews(int productId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -754,16 +806,13 @@ class ProductService extends BaseService {
     }
   }
 
-  /// Top Rated products. The backend expects a path param.
-  /// Pass a category id if you have one; otherwise 0 or 21 also work per your tests.
+  /// Top Rated
   Future<List<Map<String, dynamic>>> getTopRatedProducts({
     required int idOrCategory,
   }) async {
     try {
       final raw = await get(ApiPaths.topRatedProducts(idOrCategory));
 
-      // API sometimes returns { data: [ ... ], returnStatus: true }
-      // or just [ ... ]. Handle both.
       final List items;
       if (raw is Map && raw['data'] is List) {
         items = raw['data'];
@@ -783,35 +832,155 @@ class ProductService extends BaseService {
     }
   }
 
-  // -------------------- Filters/Category --------------------
-  // Future<Map<String, dynamic>> getFilters(int? categoryId) async {
-  //   String endpoint = '/api/v1/ecommerce/filters';
-  //   if (categoryId != null) endpoint += '?category=$categoryId';
-  //   final response = await get(endpoint);
-  //   return response['data'];
-  // }
+  Future<Map<String, dynamic>> searchDashboardProductsClientFiltered({
+    required int page,
+    required int perPage,
+    required Map<String, dynamic> safeFilter,
+    int? colorId,
+    int? stoneId,
+    double? minPrice,
+    double? maxPrice,
+    String? sortCol, // 'price' | 'createdAt'
+    String? sortType, // 'ASC' | 'DESC'
+  }) async {
+    // 1) نجيب الداتا الخام من /search من غير المفاتيح اللي بتكسر الـ API
+    final raw = await searchDashboardProducts(
+      filter: safeFilter,
+      order: null, // متبعتش sort هنا
+      page: 1, // هنفلتر محلي، فهات صفحة كبيرة (هنقصها بعدين)
+      limit: 200, // رقم معقول لتجميع نتائج كفاية
+    );
 
+    // ناخد الـ items الخام من المصدر نفسه (قبل التحويل لـ Product)
+    // هنا هنرجع للـ endpoint تاني عشان ناخد الـ raw items بدلاً من Product،
+    // أو نعيد استخدام نفس النداء لكن نستخرج الـ raw من استجابة الـ post الأصلية.
+    // بما إن searchDashboardProducts رجّع Products بالفعل، هنعمل نداء خام هنا:
+    final endpoint = '${ApiPaths.productsSearch}?limit=200&page=1';
+    final Map<String, dynamic> body = {};
+    if (safeFilter.isNotEmpty) body.addAll(safeFilter);
+    final rawResp = await post(endpoint, body);
+    final data = (rawResp['data'] ?? {}) as Map<String, dynamic>;
+    final items = List<Map<String, dynamic>>.from(data['items'] ?? const []);
+
+    // 2) فلترة محلية على الـ items الخام
+    bool _byColor(Map<String, dynamic> m) {
+      if (colorId == null) return true;
+      final colorsId = m['colorsId'];
+      if (colorsId is Map<String, dynamic>) {
+        final id = colorsId['id'];
+        if (id is num) return id.toInt() == colorId;
+        return int.tryParse('$id') == colorId;
+      }
+      return true; // لو مش راجعة قيمة، ما نستبعدوش
+    }
+
+    bool _byStone(Map<String, dynamic> m) {
+      if (stoneId == null) return true;
+      final st = m['stones'];
+      if (st is List) {
+        for (final s in st) {
+          if (s is Map<String, dynamic>) {
+            final id = s['id'];
+            if (id is num && id.toInt() == stoneId) return true;
+            if (int.tryParse('$id') == stoneId) return true;
+          }
+        }
+        return false;
+      }
+      return true; // لو مفيش stones نعدّيه
+    }
+
+    bool _byPrice(Map<String, dynamic> m) {
+      final pStr = m['price']?.toString();
+      final p = double.tryParse(pStr ?? '') ?? 0.0;
+      if (minPrice != null && p < minPrice) return false;
+      if (maxPrice != null && p > maxPrice) return false;
+      return true;
+    }
+
+    List<Map<String, dynamic>> filtered =
+        items.where((m) => _byColor(m) && _byStone(m) && _byPrice(m)).toList();
+
+    // 3) سورت محلي
+    int _cmpNum(num a, num b) => a.compareTo(b);
+    int _cmpDate(DateTime a, DateTime b) => a.compareTo(b);
+
+    int _priceCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
+      final pa = double.tryParse(a['price']?.toString() ?? '') ?? 0.0;
+      final pb = double.tryParse(b['price']?.toString() ?? '') ?? 0.0;
+      return _cmpNum(pa, pb);
+    }
+
+    int _dateCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
+      DateTime parse(dynamic v) {
+        try {
+          return DateTime.parse(v?.toString() ?? '').toUtc();
+        } catch (_) {
+          return DateTime.fromMillisecondsSinceEpoch(0).toUtc();
+        }
+      }
+
+      return _cmpDate(parse(a['createdAt']), parse(b['createdAt']));
+    }
+
+    if (sortCol != null && sortType != null) {
+      final asc = sortType.toUpperCase() == 'ASC';
+      if (sortCol == 'price') {
+        filtered.sort((a, b) => asc ? _priceCmp(a, b) : _priceCmp(b, a));
+      } else if (sortCol == 'createdAt') {
+        filtered.sort((a, b) => asc ? _dateCmp(a, b) : _dateCmp(b, a));
+      }
+    }
+
+    // 4) تحويل للـ Product + Pagination محلي
+    final allProducts =
+        filtered
+            .map<Map<String, dynamic>>(_mapMaherItemToProductJson)
+            .map<Product>(Product.fromJson)
+            .toList();
+
+    final total = allProducts.length;
+    final start = (page - 1) * perPage;
+    final end = (start + perPage).clamp(0, total);
+    final slice = (start < end) ? allProducts.sublist(start, end) : <Product>[];
+
+    return {
+      'data': slice,
+      'meta': {
+        'total': total,
+        'last_page': (total / perPage).ceil().clamp(1, 9999),
+        'current_page': page,
+        'per_page': perPage,
+      },
+    };
+  }
+
+  // -------------------- Filters/Category --------------------
   Future<Map<String, dynamic>> getProductsByCategorySlug({
     required String slug,
     String? parentSlug,
     int page = 1,
     int limit = 12,
-    String? order,
+    String? order, // not used هنا
     int? colorId,
     int? stoneId,
     double? minPrice,
     double? maxPrice,
-    String? sortCol, // ⬅️ جديد
-    String? sortType, // ⬅️ جديد
+    String? sortCol, // price / createdAt
+    String? sortType, // ASC / DESC
   }) async {
-    Future<Map<String, dynamic>> _hit(String s) async {
-      final endpoint = StringBuffer(
-        '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(s)}',
+    Future<Map<String, dynamic>> _hit({bool withSort = true}) async {
+      final qs = StringBuffer(
+        '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(slug)}',
       );
 
-      // ⬇️ لو فيه sorting ضيفه في الـ query string
-      if (sortCol != null && sortCol.isNotEmpty && sortType != null) {
-        endpoint.write('&sortCol=$sortCol&sortType=$sortType');
+      // جرّب بالـ sort فقط لو معتمد
+      if (withSort &&
+          sortCol != null &&
+          sortCol.isNotEmpty &&
+          sortType != null &&
+          sortType.isNotEmpty) {
+        qs.write('&sortCol=$sortCol&sortType=$sortType');
       }
 
       final Map<String, dynamic> payload = {'available': true};
@@ -826,10 +995,7 @@ class ProductService extends BaseService {
         payload['maxPrice'] = maxPrice;
       }
 
-      apiLog('POST $endpoint');
-      apiLog('payload = ${prettyJson(payload)}');
-
-      final res = await post(endpoint.toString(), payload);
+      final res = await post(qs.toString(), payload);
 
       final data = (res['data'] as Map?) ?? const {};
       final list = (data['list'] as Map?) ?? const {};
@@ -853,77 +1019,19 @@ class ProductService extends BaseService {
       };
     }
 
-    return await _hit(slug);
+    // 1) جرّب بالـ sort
+    try {
+      return await _hit(withSort: true);
+    } catch (e) {
+      // 2) fallback: لو السيرفر رجّع 500 أو فشل لأي سبب، جرّب بدون sort
+      try {
+        return await _hit(withSort: false);
+      } catch (_) {
+        rethrow; // سيبه يطلع للـ UI لو فشل تاني
+      }
+    }
   }
 
-  // Future<Map<String, dynamic>> getProductsByCategorySlug({
-  //   required String slug,
-  //   String? parentSlug, // نجربه كـ fallback
-  //   int page = 1,
-  //   int limit = 12,
-  //   String? order, // لو backend بيدعم ترتيب معين
-  // }) async {
-  //   Future<Map<String, dynamic>> _hit(String s) async {
-  //     final endpoint =
-  //         '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(s)}'
-  //     // لو backend يدعم order كـ query param فعلياً، فعّله هنا:
-  //     // + (order != null ? '&order=${Uri.encodeComponent(order)}' : '');
-  //     ;
-  //
-  //     // ✅ نفس سلوك الموقع: POST مع querystring فقط
-  //     final res = await post(endpoint, {}); // body فاضي
-  //
-  //     final data = (res['data'] as Map?) ?? const {};
-  //     final list = (data['list'] as Map?) ?? const {};
-  //     final items = (list['items'] as List?) ?? const [];
-  //     final meta = (list['meta'] as Map?) ?? const {};
-  //
-  //     final products =
-  //         items
-  //             .whereType<Map<String, dynamic>>()
-  //             .map(Product.fromJson)
-  //             .toList();
-  //
-  //     // نرجع فورمات موحّد يتوافق مع ProductScreen
-  //     return {
-  //       'data': products,
-  //       'meta': {
-  //         'totalItems': meta['totalItems'] ?? products.length,
-  //         'itemsPerPage': meta['itemsPerPage'] ?? limit,
-  //         'totalPages': meta['totalPages'] ?? 1,
-  //         'currentPage': meta['currentPage'] ?? page,
-  //       },
-  //     };
-  //   }
-  //
-  //   // 1) slug كما هو
-  //   var out = await _hit(slug);
-  //   if ((out['data'] as List).isNotEmpty) return out;
-  //
-  //   // 2) حلول بديلة للـ slug (trim / lowercase) لو فيه مسافات/حروف كبيرة
-  //   final trimmed = slug.trim();
-  //   if (trimmed != slug) {
-  //     out = await _hit(trimmed);
-  //     if ((out['data'] as List).isNotEmpty) return out;
-  //   }
-  //   final lower = trimmed.toLowerCase();
-  //   if (lower != trimmed) {
-  //     out = await _hit(lower);
-  //     if ((out['data'] as List).isNotEmpty) return out;
-  //   }
-  //
-  //   // 3) جرّب الأب لو متاح (زي صفحة Wedding بالموقع بتجيب Occasions)
-  //   if (parentSlug != null && parentSlug.isNotEmpty) {
-  //     out = await _hit(parentSlug);
-  //     if ((out['data'] as List).isNotEmpty) return out;
-  //   }
-  //
-  //   // النتيجة الفارغة
-  //   return out;
-  // }
-
-  // -------------------- Colors & Stones (filter sources) --------------------
-  // -------------------- Filters/Category --------------------
   Future<Map<String, dynamic>> getFilters(int? categoryId) async {
     String endpoint = '/api/v1/ecommerce/filters';
     if (categoryId != null) endpoint += '?category=$categoryId';
@@ -931,8 +1039,6 @@ class ProductService extends BaseService {
     try {
       final res = await get(endpoint);
 
-      // أحيانًا السيرفر يرجّع { data: {...} } وأحيانًا يرجّع List
-      // رجّع Map فقط، وإلا ارجع {} عشان الواجهة تتصرف.
       dynamic raw = res;
       if (res is Map && res['data'] != null) {
         raw = res['data'];
@@ -941,7 +1047,6 @@ class ProductService extends BaseService {
       if (raw is Map<String, dynamic>) {
         return raw;
       } else {
-        // لو ليسـت أو أي شكل تاني، ارجّع خريطة فاضية
         return <String, dynamic>{};
       }
     } catch (e) {
@@ -951,7 +1056,7 @@ class ProductService extends BaseService {
   }
 
   Future<List<Map<String, dynamic>>> getColors() async {
-    final res = await get('/api/colors'); // GET
+    final res = await get('/api/colors');
     final list =
         (res is Map && res['data'] is List) ? res['data'] as List : const [];
     return list
@@ -961,7 +1066,7 @@ class ProductService extends BaseService {
   }
 
   Future<List<Map<String, dynamic>>> getStones() async {
-    final res = await get('/api/stones'); // GET
+    final res = await get('/api/stones');
     final list =
         (res is Map && res['data'] is List) ? res['data'] as List : const [];
     return list

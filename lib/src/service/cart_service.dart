@@ -7,8 +7,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'base_service.dart';
 import 'endpoints.dart';
 
+/// استثناء واضح تستخدمه الـ UI لتوجيه المستخدم لتسجيل الدخول
+class AuthRequiredException implements Exception {
+  final String message;
+  const AuthRequiredException([this.message = 'login_required']);
+  @override
+  String toString() => 'AuthRequiredException: $message';
+}
+
 class CartService extends BaseService {
-  // ======== Local badge storage (keep your existing behavior) ========
+  // ======== Local badge storage (keep existing behavior) ========
   static const String _kCartProductsKey = 'cart_products';
   static const String _kCartIdKey = 'cart_id';
 
@@ -16,7 +24,9 @@ class CartService extends BaseService {
       StreamController<int>.broadcast();
   static Stream<int> get cartCountStream => _cartCountController.stream;
 
-  // ======== Small local helpers ========
+  // ======== Helpers ========
+  Future<bool> _isGuest() async => !(await BaseService.hasToken());
+
   Future<void> _writeCachedCartId(int id) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kCartIdKey, id);
@@ -28,10 +38,12 @@ class CartService extends BaseService {
   }
 
   // ======== Server getters used by multiple places ========
-  /// GET /api/carts/getMyCart  ->  { data: { id, total, cartItemsList:[...] }, returnStatus:true }
+  /// GET /api/carts/getMyCart
+  /// - لو ضيف: بيرجع null بدون ضرب API محمية.
   Future<Map<String, dynamic>?> _getMyCartRaw() async {
+    if (await _isGuest()) return null;
+
     final res = await get(ApiPaths.getMyCart);
-    // if (kDebugMode) debugPrint('[Cart] getMyCart <- $res');
 
     if (res is Map && res['data'] is Map) {
       final data = Map<String, dynamic>.from(res['data']);
@@ -57,6 +69,7 @@ class CartService extends BaseService {
   Future<Map<String, dynamic>?> getMyCartSummary() => _getMyCartRaw();
 
   /// Public: items array ready for UI
+  /// - لو ضيف: بيرجع قائمة فاضية.
   Future<List<Map<String, dynamic>>> getMyCartItemsForUi() async {
     final cart = await _getMyCartRaw();
     final raw = (cart?['cartItemsList'] as List?) ?? const [];
@@ -66,8 +79,14 @@ class CartService extends BaseService {
   }
 
   /// Badge sync with server (use after add/remove/update)
+  /// - لو ضيف: يقرأ العدّاد من التخزين المحلي فقط.
   Future<void> syncBadgeWithServer() async {
     try {
+      if (await _isGuest()) {
+        final products = await getCartProducts();
+        _cartCountController.add(products.length);
+        return;
+      }
       final cart = await _getMyCartRaw();
       final items = (cart?['cartItemsList'] as List?) ?? const [];
       _cartCountController.add(items.length);
@@ -78,14 +97,17 @@ class CartService extends BaseService {
 
   // ======== ADD / SET QUANTITY (EXACT) / REMOVE ========
 
-  /// Website flow: POST /api/carts with { productsId, quantity } (backend computes totals)
-  /// This **adds** the given quantity to the current cart (delta add).
+  /// POST /api/carts  { productsId, quantity }
+  /// - لو ضيف: يرمى AuthRequiredException عشان UI يودّي المستخدم للّوجين.
   Future<Map<String, dynamic>> addToCart({
     required int productId,
     required int quantity,
   }) async {
-    final int qty =
-        quantity == 0 ? 1 : quantity; // guard: backend doesn’t like 0
+    if (await _isGuest()) {
+      throw const AuthRequiredException();
+    }
+
+    final int qty = quantity == 0 ? 1 : quantity; // backend doesn’t like 0
 
     Future<Map<String, dynamic>> _post() async {
       final payload = <String, dynamic>{
@@ -104,7 +126,7 @@ class CartService extends BaseService {
       final msg =
           (res['data'] ?? res['message'] ?? res['error'])?.toString() ?? '';
 
-      // Handle flaky states we saw previously
+      // معالجة حالات متقطعة لو السيرفر رجّع ستيت غريبة
       final shouldRetry =
           res['returnStatus'] != true &&
           (msg.toLowerCase().contains('cart not found') ||
@@ -119,7 +141,7 @@ class CartService extends BaseService {
       }
 
       if (res['returnStatus'] == true) {
-        await addProductToCart(productId.toString()); // keep local badge
+        await addProductToCart(productId.toString()); // local badge
         await syncBadgeWithServer(); // reflect real count
         return res;
       }
@@ -127,21 +149,22 @@ class CartService extends BaseService {
       throw Exception(msg.isNotEmpty ? msg : 'Failed to add item to cart');
     } catch (e) {
       if (kDebugMode) debugPrint('[Cart] ERROR addToCart: $e');
-      throw Exception('Failed to add item to cart: $e');
+      rethrow;
     }
   }
 
-  /// Set exact quantity for a cart row by using **delta math** against the API
-  /// which only supports additive POST /api/carts.
-  /// - If newQty > currentQty: POST /api/carts with (new - current)
-  /// - If newQty < currentQty: try POST /api/carts with negative delta
-  ///   If that fails, fallback: DELETE the row then re-ADD with newQty.
+  /// Set exact quantity for a cart row باستخدام دلتا على POST /api/carts
+  /// - لو ضيف: AuthRequiredException
   Future<void> setCartItemQuantityExact({
-    required int cartItemId, // the row id in cartItemsList
-    required int productId, // the product id in that row
-    required int currentQty, // current quantity shown in UI
-    required int newQty, // desired quantity
+    required int cartItemId,
+    required int productId,
+    required int currentQty,
+    required int newQty,
   }) async {
+    if (await _isGuest()) {
+      throw const AuthRequiredException();
+    }
+
     if (newQty < 0) newQty = 0;
     if (newQty == currentQty) return;
 
@@ -159,14 +182,14 @@ class CartService extends BaseService {
         return;
       }
 
-      // Decrease: try negative delta first
+      // decrease
       final delta = newQty - currentQty; // negative
       try {
         await addToCart(productId: productId, quantity: delta);
         await syncBadgeWithServer();
         return;
       } catch (_) {
-        // Some servers don't accept negative deltas. Fallback:
+        // fallback لو السيرفر ما يقبلش سالب
         await removeCartItem(cartItemId);
         if (newQty > 0) {
           await addToCart(productId: productId, quantity: newQty);
@@ -178,14 +201,18 @@ class CartService extends BaseService {
     }
   }
 
-  /// Legacy signature for callers that still try PUT /api/cartItems/{id}.
-  /// If PUT isn't supported (404/Not Found), we fallback to exact setter above.
+  /// Legacy PUT /api/cartItems/{id}
+  /// - لو ضيف: AuthRequiredException
   Future<Map<String, dynamic>> updateCartItem({
     required int cartItemId,
     required int quantity, // desired new quantity
-    int? productIdForFallback, // must be provided for fallback
-    int? currentQtyForFallback, // must be provided for fallback
+    int? productIdForFallback, // needed for fallback
+    int? currentQtyForFallback, // needed for fallback
   }) async {
+    if (await _isGuest()) {
+      throw const AuthRequiredException();
+    }
+
     try {
       final payload = <String, dynamic>{'quantity': quantity};
       if (kDebugMode) debugPrint('[Cart] updateCartItem -> $payload');
@@ -219,7 +246,13 @@ class CartService extends BaseService {
     }
   }
 
+  /// DELETE /api/cartItems/{id}
+  /// - لو ضيف: AuthRequiredException
   Future<void> removeCartItem(int cartItemId) async {
+    if (await _isGuest()) {
+      throw const AuthRequiredException();
+    }
+
     try {
       await delete(
         '${ApiPaths.cartItems}/$cartItemId',
@@ -240,8 +273,10 @@ class CartService extends BaseService {
   }
 
   // ======== Listing helpers used by the cart screen ========
+  /// - لو ضيف: يرجّع فاضي (بدون API)
   Future<List<dynamic>> getCartItems() async {
     try {
+      if (await _isGuest()) return const [];
       final items = await getMyCartItemsForUi();
       if (kDebugMode) {
         debugPrint('[Cart] getCartItems <- {data: $items, returnStatus: true}');

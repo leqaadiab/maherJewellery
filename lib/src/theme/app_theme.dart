@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import 'app_colors.dart';
+import 'app_fonts.dart';
 
 /// App theme configuration for light and dark modes
 class AppTheme {
@@ -24,12 +26,12 @@ class AppTheme {
       ),
 
       // App bar theme
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.black,
         elevation: 0,
         systemOverlayStyle: SystemUiOverlayStyle.dark,
-        titleTextStyle: TextStyle(
+        titleTextStyle: kAppTextStyle(
           color: Colors.black,
           fontSize: 18,
           fontWeight: FontWeight.w600,
@@ -112,12 +114,12 @@ class AppTheme {
       ),
 
       // App bar theme
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.black,
         elevation: 0,
         systemOverlayStyle: SystemUiOverlayStyle.dark,
-        titleTextStyle: TextStyle(
+        titleTextStyle: kAppTextStyle(
           color: Colors.black,
           fontSize: 18,
           fontWeight: FontWeight.w600,

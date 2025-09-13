@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 class Order {
   final int id;
   final String code;
@@ -71,6 +73,9 @@ class Order {
 
   /// مصنع متوافق مع /api/carts (زي الويب)
   factory Order.fromCartsApi(Map<String, dynamic> json) {
+    String _s(v) => (v ?? '').toString();
+    String _fmt(v) => _s(v).isEmpty ? '0.00' : _s(v);
+
     final Map<String, dynamic> user =
         (json['usersId'] is Map)
             ? Map<String, dynamic>.from(json['usersId'])
@@ -79,25 +84,81 @@ class Order {
         (json['shippingMethodsId'] is Map)
             ? Map<String, dynamic>.from(json['shippingMethodsId'])
             : {};
-    final List<dynamic> items =
+    final List items =
         (json['cartItemsList'] is List)
-            ? List<dynamic>.from(json['cartItemsList'])
+            ? List.from(json['cartItemsList'])
             : const [];
 
-    String fmt(dynamic v) {
-      final s = (v ?? '').toString().trim();
-      return s.isEmpty ? '0.00' : s;
-    }
+    // اجماليّات
+    final double subtotal =
+        double.tryParse(_fmt(json['total'])) ?? 0.0; // مجموع المنتجات
+    final double shippingPrice =
+        double.tryParse(_fmt(json['shippingPrice'])) ?? 0.0;
+    final double tamaraFee =
+        double.tryParse(_fmt(json['tamaraFee'])) ?? 0.0; // لو تعتبر ضريبة/رسوم
+    final double coupons = double.tryParse(_fmt(json['couponsValue'])) ?? 0.0;
+    final double grandTotal = subtotal + shippingPrice + tamaraFee - coupons;
 
-    // مجموع الكميات بدل طول الليست لو عايزة عدد العناصر الحقيقي
+    List<dynamic> legacyProducts =
+        items.map((it) {
+          final Map i = Map<String, dynamic>.from(it);
+          final Map p = Map<String, dynamic>.from(i['productsId'] ?? {});
+
+          // الصور جاية JSON String
+          String imageName = '';
+          try {
+            final images = p['images'];
+            final List imgs =
+                images is String
+                    ? (jsonDecode(images) as List)
+                    : (images as List? ?? const []);
+            if (imgs.isNotEmpty) imageName = imgs.first.toString();
+          } catch (_) {}
+
+          // ابنِ URL كامل للصورة (عدّل المسار لو مختلف عندك)
+          String imageUrl =
+              imageName.isEmpty
+                  ? ''
+                  : (imageName.startsWith('http')
+                      ? imageName
+                      : 'https://maherjewellery.com.sa:4000/uploads/$imageName');
+
+          final String name =
+              _s(p['name']).isNotEmpty ? _s(p['name']) : _s(p['nameEn']);
+
+          final int qty =
+              (i['quantity'] is int)
+                  ? i['quantity'] as int
+                  : int.tryParse(_s(i['quantity'])) ?? 0;
+
+          final String price = _fmt(i['price']); // سعر الوحدة في العنصر
+          final String total = _fmt(i['total']); // إجمالي العنصر (سعر * كمية)
+
+          return {
+            // مفاتيح متوافقة مع الـ UI الحالي
+            'product_id': p['id'],
+            'product_slug': _s(p['slug']), // غالباً مش موجود في carts
+            'product_name': name.isEmpty ? 'N/A' : name,
+            'product_image': imageUrl,
+            'attributes': '',
+
+            'quantity': qty,
+            'amount_formatted': 'SAR $price',
+            'total_formatted': 'SAR $total',
+          };
+        }).toList();
+
+    // عدد المنتجات الحقيقي (مجموع الكميات)
     final int productsCount = items.fold<int>(0, (sum, it) {
-      if (it is Map && it['quantity'] is int)
-        return sum + (it['quantity'] as int);
-      return sum + 1;
+      final q =
+          (it is Map && (it['quantity'] is int))
+              ? it['quantity'] as int
+              : int.tryParse(_s((it as Map)['quantity'])) ?? 1;
+      return sum + q;
     });
 
-    final String statusVal = (json['orderStatus'] ?? 'pending').toString();
-    final String createdAt = (json['createdAt'] ?? '').toString();
+    final String statusVal =
+        _s(json['orderStatus']).isEmpty ? 'pending' : _s(json['orderStatus']);
 
     return Order(
       id: (json['id'] as num).toInt(),
@@ -107,42 +168,42 @@ class Order {
       statusHtml: '',
 
       customer: OrderCustomer(
-        name: (user['fullName'] ?? '').toString(),
-        email: (user['email'] ?? '').toString(),
-        phone: (user['phone'] ?? '').toString(),
+        name: _s(user['fullName']),
+        email: _s(user['email']),
+        phone: _s(user['phone']),
       ),
 
-      createdAt: createdAt,
+      createdAt: _s(json['createdAt']),
 
-      amount: fmt(json['total']),
-      amountFormatted: '${fmt(json['total'])} SAR',
+      // خلي amount هو الإجمالي النهائي اللي طالبه (يشمل الشحن والرسوم ويطرح الكوبون)
+      amount: grandTotal.toStringAsFixed(2),
+      amountFormatted: 'SAR ${grandTotal.toStringAsFixed(2)}',
 
-      taxAmount: '0.00',
-      taxAmountFormatted: '0.00 SAR',
+      // الضريبة/الرسوم (لو عندك قيمة ضريبة مستقلة بدّل tamaraFee بها)
+      taxAmount: tamaraFee.toStringAsFixed(2),
+      taxAmountFormatted: 'SAR ${tamaraFee.toStringAsFixed(2)}',
 
-      shippingAmount: fmt(json['shippingPrice']),
-      shippingAmountFormatted: '${fmt(json['shippingPrice'])} SAR',
+      shippingAmount: shippingPrice.toStringAsFixed(2),
+      shippingAmountFormatted: 'SAR ${shippingPrice.toStringAsFixed(2)}',
 
       shippingMethod: OrderMethod(
-        value: (shipping['name'] ?? '').toString(),
-        label: (shipping['name'] ?? '').toString(),
+        value: _s(shipping['name']),
+        label: _s(shipping['name']),
       ),
 
-      // مفيش حقل منفصل في الريسبونس، نستخدم نفس حالة الأوردر
       shippingStatus: OrderStatus(value: statusVal, label: statusVal),
       shippingStatusHtml: '',
 
       paymentMethod: OrderMethod(
-        value: (json['paymentMethod'] ?? '').toString(),
-        label: (json['paymentMethod'] ?? '').toString(),
+        value: _s(json['paymentMethod']),
+        label: _s(json['paymentMethod']),
       ),
 
-      // مفيش paymentStatus واضح في carts
       paymentStatus: OrderStatus(value: '', label: ''),
       paymentStatusHtml: '',
 
       productsCount: productsCount,
-      products: items, // بنسيب الليست كاملة للاستخدام في التفاصيل
+      products: legacyProducts, // ← ← نغذي الشاشة مباشرة بالشكل القديم
     );
   }
 

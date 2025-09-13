@@ -3,8 +3,11 @@ import 'package:martfury/src/model/auth_response.dart';
 import 'package:martfury/src/model/login_request.dart';
 import 'package:martfury/src/model/register_request.dart';
 import 'package:martfury/src/service/base_service.dart';
+// ✅ إضافات مهمة
+import 'package:martfury/src/service/cart_service.dart';
 import 'package:martfury/src/service/notification_service.dart';
 import 'package:martfury/src/service/token_service.dart';
+import 'package:martfury/src/service/wishlist_service.dart';
 import 'package:martfury/src/view/screen/main_screen.dart';
 
 import 'endpoints.dart';
@@ -29,7 +32,11 @@ class AuthService extends BaseService {
       Map<String, Object>.from(request.toJson()),
     );
     final data = _unwrap(res);
+
+    // سجّل الديفايس للتنبيهات
     await NotificationService.registerDeviceToken();
+
+    // خزّن التوكن وبروفايل مبسط (إن وُجد)
     final auth = AuthResponse.fromJson(data);
     await TokenService.saveToken(auth.token);
     if (auth.userId != null && (auth.userName?.trim().isNotEmpty ?? false)) {
@@ -38,6 +45,15 @@ class AuthService extends BaseService {
         fullName: auth.userName!.trim(),
       );
     }
+
+    // ✅ تهيئة الواجهات المعتمدة على الحساب
+    try {
+      await WishlistService.bootstrap(); // يحمّل IDs المفضلة للبادج
+      await CartService().syncBadgeWithServer(); // يزامن عدّاد السلة الحقيقي
+    } catch (_) {
+      /* ignore */
+    }
+
     return auth;
   }
 
@@ -100,7 +116,12 @@ class AuthService extends BaseService {
     try {
       await NotificationService.unregisterDeviceToken();
     } finally {
+      // ✅ امسح التوكن وبيانات السلة والمفضلة وصفّر البادجات
       await TokenService.deleteToken();
+      await CartService.clearAllCartData(); // cart_id + cart_products + بث 0
+      await WishlistService.clearUserId(); // يمسح userId المحلي للمفضلة (لو محفوظ)
+
+      // ارجعي للهوم/الرئيسية
       Get.offAll(() => const MainScreen());
     }
   }

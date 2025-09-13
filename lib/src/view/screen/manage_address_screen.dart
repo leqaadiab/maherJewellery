@@ -1,13 +1,15 @@
-import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:martfury/src/service/address_service.dart';
+import 'package:flutter/material.dart';
 import 'package:martfury/src/model/address.dart';
-import 'package:martfury/src/theme/app_fonts.dart';
+import 'package:martfury/src/service/address_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
+import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/view/screen/add_edit_address_screen.dart';
 
 class ManageAddressScreen extends StatefulWidget {
-  const ManageAddressScreen({super.key});
+  final int usersId; // لازم يتبعت من شاشة الحساب بعد اللوجين
+
+  const ManageAddressScreen({super.key, required this.usersId});
 
   @override
   State<ManageAddressScreen> createState() => _ManageAddressScreenState();
@@ -32,7 +34,9 @@ class _ManageAddressScreenState extends State<ManageAddressScreen> {
     });
 
     try {
-      final addresses = await _addressService.getAddresses();
+      final addresses = await _addressService.getAddresses(
+        usersId: widget.usersId,
+      );
       setState(() {
         _addresses = addresses;
         _isLoading = false;
@@ -180,8 +184,8 @@ class _ManageAddressScreenState extends State<ManageAddressScreen> {
                 size: 48,
                 color:
                     Theme.of(context).brightness == Brightness.dark
-                        ? Colors.red[300]
-                        : Colors.red[400],
+                        ? Colors.red[300]!
+                        : Colors.red[400]!,
               ),
             ),
             const SizedBox(height: 24),
@@ -264,15 +268,6 @@ class _ManageAddressScreenState extends State<ManageAddressScreen> {
               ),
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 16),
-            Text(
-              'address.add_new_hint'.tr(),
-              style: kAppTextStyle(
-                fontSize: 12,
-                color: AppColors.getHintTextColor(context),
-              ),
-              textAlign: TextAlign.center,
-            ),
           ],
         ),
       ),
@@ -298,46 +293,23 @@ class _ManageAddressScreenState extends State<ManageAddressScreen> {
       decoration: BoxDecoration(
         color: AppColors.getCardBackgroundColor(context),
         borderRadius: BorderRadius.circular(8),
-        border:
-            address.isDefault
-                ? Border.all(color: primaryColor, width: 2)
-                : Border.all(
-                  color: AppColors.getBorderColor(context),
-                  width: 1,
-                ),
+        border: Border.all(color: AppColors.getBorderColor(context), width: 1),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            // Radio button for default selection
-            Container(
-              width: 20,
-              height: 20,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color:
-                      address.isDefault
-                          ? primaryColor
-                          : AppColors.getBorderColor(context),
-                  width: 2,
-                ),
-                color: address.isDefault ? primaryColor : Colors.transparent,
-              ),
-              child:
-                  address.isDefault
-                      ? const Icon(Icons.circle, size: 12, color: Colors.white)
-                      : null,
+            const Icon(
+              Icons.location_on_outlined,
+              color: primaryColor,
+              size: 20,
             ),
-            const SizedBox(width: 16),
-
-            // Address content
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Name and phone in one row
+                  // Name + phone
                   Row(
                     children: [
                       Expanded(
@@ -355,16 +327,13 @@ class _ManageAddressScreenState extends State<ManageAddressScreen> {
                       Text(
                         address.phone,
                         style: kAppTextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.getPrimaryTextColor(context),
+                          fontSize: 14,
+                          color: AppColors.getSecondaryTextColor(context),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-
-                  // Full address
+                  const SizedBox(height: 6),
                   Text(
                     address.computedFullAddress,
                     style: kAppTextStyle(
@@ -377,8 +346,6 @@ class _ManageAddressScreenState extends State<ManageAddressScreen> {
                 ],
               ),
             ),
-
-            // Edit button
             IconButton(
               onPressed: () async {
                 final result = await Navigator.push(

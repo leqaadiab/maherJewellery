@@ -115,7 +115,7 @@ Column(
     const SizedBox(height: 20), // Add spacing
     Text(
       'Your App Name',
-      style: TextStyle(
+      style: kAppTextStyle(
         fontSize: 24,
         fontWeight: FontWeight.bold,
         color: Colors.white, // Text color
@@ -167,7 +167,7 @@ Column(
       opacity: _fadeAnimation,
       child: const Text(
         'Welcome to Your App',
-        style: TextStyle(
+        style: kAppTextStyle(
           fontSize: 18,
           color: Colors.white,
         ),
@@ -257,7 +257,7 @@ Widget build(BuildContext context) {
                     const SizedBox(height: 24),
                     const Text(
                       'Your Brand Name',
-                      style: TextStyle(
+                      style: kAppTextStyle(
                         fontSize: 28,
                         fontWeight: FontWeight.bold,
                         color: Colors.white,
@@ -266,7 +266,7 @@ Widget build(BuildContext context) {
                     const SizedBox(height: 8),
                     const Text(
                       'Your Tagline',
-                      style: TextStyle(
+                      style: kAppTextStyle(
                         fontSize: 16,
                         color: Colors.white70,
                       ),

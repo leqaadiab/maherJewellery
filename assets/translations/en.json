@@ -92,7 +92,11 @@
     "server_error_retry": "Try Again",
     "not_found_error": "Page Not Found",
     "not_found_message": "The page or resource you're looking for could not be found. Please check and try again.",
-    "not_found_retry": "Go Back"
+    "not_found_retry": "Go Back",
+    "first_name": "First Name",
+    "last_name": "Last Name"
+
+
   },
   "home": {
     "error_loading": "Error loading home",
@@ -159,7 +163,9 @@
     "failed_to_pick_images": "Failed to pick images",
     "quantity_minimum_message": "Minimum quantity is 1",
     "quantity_adjusted_to_stock": "Quantity adjusted to available stock: {quantity}",
-    "by_seller": "by {seller}"
+    "by_seller": "by {seller}",
+    "login_to_use_wishlist" : "Login to use Wishlist",
+    "login_to_add_to_cart":  "Login to add to Cart"
   },
   "category": {
     "filter": "Filter",
@@ -296,7 +302,12 @@
     "password_update_failed": "Failed to update password",
     "current_password_incorrect": "Current password is incorrect",
     "password_too_short": "Password must be at least 6 characters",
-    "update_your_account_password": "Update your account password"
+    "update_your_account_password": "Update your account password",
+    "arabic" : "Arabic",
+    "english" : "English",
+    "about_us": "About Us",
+    "terms_and_conditions": "Terms and Conditions",
+    "sizing_guide": "Sizing Guide"
   },
 
   "address": {
@@ -333,7 +344,21 @@
     "zip_code": "ZIP/Postal Code",
     "zip_code_required": "ZIP/Postal Code is required",
     "select_country_first": "Please select a country first",
-    "select_state_first": "Please select a state first"
+    "select_state_first": "Please select a state first",
+    "apartment": "Apartment",
+    "apartment_required": "Apartment is required",
+    "email_required": "Email is required",
+    "first_name": "First Name",
+    "first_name_required": "First Name is required",
+    "last_name": "Last Name",
+    "last_name_required": "Last Name is required",
+    "phone": "Phone",
+    "select_city": "Select city",
+    "company": "Company"
+
+
+
+
   },
   "orders": {
     "no_orders": "You haven't placed any orders yet",

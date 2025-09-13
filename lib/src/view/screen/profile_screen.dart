@@ -8,30 +8,27 @@ import 'package:get/get.dart' hide Trans;
 import 'package:martfury/core/app_config.dart';
 import 'package:martfury/src/controller/theme_controller.dart';
 import 'package:martfury/src/model/currency.dart';
-import 'package:martfury/src/model/language.dart';
+// تم حذف: import 'package:martfury/src/model/language.dart';
 import 'package:martfury/src/service/auth_service.dart';
 import 'package:martfury/src/service/biometric_service.dart';
 import 'package:martfury/src/service/compare_service.dart';
 import 'package:martfury/src/service/currency_change_service.dart';
 import 'package:martfury/src/service/currency_service.dart';
-import 'package:martfury/src/service/language_change_service.dart';
-import 'package:martfury/src/service/language_service.dart';
+// تم حذف: import 'package:martfury/src/service/language_change_service.dart';
+// تم حذف: import 'package:martfury/src/service/language_service.dart';
 import 'package:martfury/src/service/profile_service.dart';
 import 'package:martfury/src/service/token_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
-import 'package:martfury/src/utils/restart_widget.dart';
+// تم حذف: import 'package:martfury/src/utils/restart_widget.dart';
 import 'package:martfury/src/view/screen/edit_profile_screen.dart';
 import 'package:martfury/src/view/screen/manage_address_screen.dart';
 import 'package:martfury/src/view/screen/orders_screen.dart';
-import 'package:martfury/src/view/screen/reviews_screen.dart';
 import 'package:martfury/src/view/screen/settings_screen.dart';
 import 'package:martfury/src/view/screen/sign_in_screen.dart';
-import 'package:martfury/src/view/screen/tracking_order_screen.dart';
 import 'package:martfury/src/view/screen/webview_screen.dart';
 import 'package:martfury/src/view/screen/wishlist_screen.dart';
 import 'package:martfury/src/view/widget/currency_selection_modal.dart';
-import 'package:martfury/src/view/widget/language_selection_modal.dart';
 
 import '../../service/wishlist_service.dart';
 
@@ -47,13 +44,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _error;
   Map<String, dynamic>? _profileData;
   Currency? _selectedCurrency;
-  Language? _selectedLanguage;
   int _compareCount = 0;
   int _wishlistCount = 0;
   StreamSubscription<int>? _compareCountSubscription;
   StreamSubscription<int>? _wishlistCountSubscription;
   final CurrencyService _currencyService = CurrencyService();
-  final LanguageService _languageService = LanguageService();
   final ProfileService _profileService = ProfileService();
 
   @override
@@ -71,6 +66,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _compareCountSubscription?.cancel();
     _wishlistCountSubscription?.cancel();
     super.dispose();
+  }
+
+  int? _extractUserId(Map<String, dynamic>? data) {
+    if (data == null) return null;
+    if (data['id'] is int) return data['id'] as int;
+    if (data['user'] is Map && (data['user']['id'] is int)) {
+      return data['user']['id'] as int;
+    }
+    if (data['data'] is Map && (data['data']['id'] is int)) {
+      return data['data']['id'] as int;
+    }
+    return null;
   }
 
   Future<void> _loadCompareCount() async {
@@ -94,8 +101,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     });
   }
 
-  //todo wishlist
-  //
   Future<void> _loadWishlistCount() async {
     final count = await WishlistService.getWishlistCount();
     if (mounted) {
@@ -124,11 +129,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     });
 
     try {
-      // Try to load saved currency first
+      // Currency
       try {
         _selectedCurrency = await CurrencyService.getSelectedCurrency();
-
-        // If no saved currency, load the default currency
         if (_selectedCurrency == null) {
           final currencies = await _currencyService.getCurrencies();
           if (currencies.isNotEmpty) {
@@ -138,29 +141,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             );
           }
         }
-      } catch (currencyError) {
-        // Continue without currency selection
-      }
+      } catch (_) {}
 
-      // Try to load saved language first
-      try {
-        _selectedLanguage = await LanguageService.getSelectedLanguage();
-
-        // If no saved language, load the default language
-        if (_selectedLanguage == null) {
-          final languages = await _languageService.getLanguages();
-          if (languages.isNotEmpty) {
-            _selectedLanguage = languages.firstWhere(
-              (Language language) => language.isDefault,
-              orElse: () => languages.first,
-            );
-          }
-        }
-      } catch (languageError) {
-        // Continue without language selection
-      }
-
-      // Only load profile data if user is authenticated
+      // Profile (لو فيه توكن)
       final token = await TokenService.getToken();
       if (token != null && token.isNotEmpty) {
         try {
@@ -171,32 +154,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
             });
           }
 
-          // Check and sync biometric settings from API
           if (data['settings'] is Map) {
             final settings = data['settings'] as Map<String, dynamic>;
             if (settings.containsKey('biometric_enabled')) {
               final apibiometricEnabled = settings['biometric_enabled'] == true;
               final localBiometricEnabled =
                   await BiometricService.isBiometricLoginEnabled();
-
-              // Sync if different
               if (apibiometricEnabled != localBiometricEnabled) {
                 await BiometricService.setBiometricLoginEnabled(
                   apibiometricEnabled,
                 );
-
-                // If enabling and we have a token, save it for biometric
                 if (apibiometricEnabled) {
                   await BiometricService.setBiometricToken(token);
                 }
               }
             }
           }
-        } catch (profileError) {
-          // If profile fails to load but we have a token, it might be expired
-          // Don't throw error here, just continue without profile data
-          // This allows the screen to still show currency/language options
-        }
+        } catch (_) {}
       }
 
       if (mounted) {
@@ -216,7 +190,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _showCurrencySelection() async {
     final currencies = await _currencyService.getCurrencies();
-
     if (!mounted) return;
 
     final selectedCurrency = await showModalBottomSheet<Currency>(
@@ -231,19 +204,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
 
     if (selectedCurrency != null && mounted) {
-      // Check if currency actually changed
-      if (_selectedCurrency?.id == selectedCurrency.id) {
-        return; // No change, do nothing
-      }
+      if (_selectedCurrency?.id == selectedCurrency.id) return;
 
       setState(() {
         _selectedCurrency = selectedCurrency;
       });
       await CurrencyService.saveSelectedCurrency(selectedCurrency);
 
-      if (!mounted) return;
-
-      // Show loading dialog while refreshing data
       showDialog(
         context: context,
         barrierDismissible: false,
@@ -260,14 +227,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
       );
 
-      // Refresh the app with new currency
       try {
         await _refreshAppWithNewCurrency();
-
         if (!mounted) return;
-        Navigator.of(context).pop(); // Close loading dialog
-
-        // Show success message
+        Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('profile.currency_updated_successfully'.tr()),
@@ -276,153 +239,155 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
       } catch (e) {
         if (!mounted) return;
-        Navigator.of(context).pop(); // Close loading dialog
-
-        // Show error and fallback to restart
-        await showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder:
-              (context) => AlertDialog(
-                title: Text('profile.currency_change_title'.tr()),
-                content: Text('profile.currency_change_message'.tr()),
-                actions: [
-                  TextButton(
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      RestartWidget.restartApp(context);
-                    },
-                    child: Text('common.submit'.tr()),
-                  ),
-                ],
-              ),
-        );
+        Navigator.of(context).pop();
+        // fallback بسيط بدون Restart
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
 
   Future<void> _refreshAppWithNewCurrency() async {
-    // Notify all listeners about currency change
     CurrencyChangeService.notifyCurrencyChanged(_selectedCurrency?.title ?? '');
-
-    // Refresh all app data with new currency
     await CurrencyChangeService.refreshAppData();
-
-    // Restart the app widget tree to reload all data with new currency
-    if (mounted) {
-      RestartWidget.restartApp(context);
-    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _showLanguageSelection() async {
-    final languages = await _languageService.getLanguages();
+    final current = context.locale;
 
-    if (!mounted) return;
-
-    final selectedLanguage = await showModalBottomSheet<Language>(
+    await showModalBottomSheet<Locale>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder:
-          (context) => LanguageSelectionModal(
-            languages: languages,
-            selectedLanguage: _selectedLanguage,
-          ),
-    );
-
-    if (selectedLanguage != null && mounted) {
-      // Check if language actually changed
-      if (_selectedLanguage?.langLocale == selectedLanguage.langLocale) {
-        return; // No change, do nothing
-      }
-
-      setState(() {
-        _selectedLanguage = selectedLanguage;
-      });
-      await LanguageService.saveSelectedLanguage(selectedLanguage);
-
-      if (!mounted) return;
-
-      // Show loading dialog while refreshing data
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder:
-            (context) => AlertDialog(
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                  Text('profile.updating_language'.tr()),
-                ],
+          (context) => Container(
+            margin: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.getSurfaceColor(context),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
               ),
             ),
-      );
-
-      // Refresh the app with new language
-      try {
-        await _refreshAppWithNewLanguage(selectedLanguage);
-
-        if (!mounted) return;
-        Navigator.of(context).pop(); // Close loading dialog
-
-        // Show success message
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('profile.language_updated_successfully'.tr()),
-            backgroundColor: Colors.green,
-          ),
-        );
-      } catch (e) {
-        if (!mounted) return;
-        Navigator.of(context).pop(); // Close loading dialog
-
-        // Show error and fallback to restart
-        final isRtl = selectedLanguage.isRtl;
-        final dialogContent =
-            isRtl
-                ? 'profile.language_change_message_rtl'.tr()
-                : 'profile.language_change_message'.tr();
-
-        await showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder:
-              (context) => AlertDialog(
-                title: Text('profile.language_change_title'.tr()),
-                content: Text(dialogContent),
-                actions: [
-                  TextButton(
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      RestartWidget.restartApp(context);
-                    },
-                    child: Text('common.submit'.tr()),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Handle bar
+                Container(
+                  margin: const EdgeInsets.only(top: 12),
+                  width: 40,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: AppColors.getSecondaryTextColor(
+                      context,
+                    ).withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(2.5),
                   ),
-                ],
-              ),
-        );
-      }
-    }
-  }
+                ),
+                // Title
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    'profile.select_language'.tr(),
+                    style: kAppTextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.getPrimaryTextColor(context),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
 
-  Future<void> _refreshAppWithNewLanguage(Language selectedLanguage) async {
-    // Notify all listeners about language change
-    LanguageChangeService.notifyLanguageChanged(selectedLanguage.langLocale);
+                // Options (same look & feel as theme options)
+                _buildLanguageOption(
+                  context: context,
+                  title: 'profile.english'.tr(),
+                  icon: Icons.language,
+                  locale: const Locale('en'),
+                  isSelected: current.languageCode == 'en',
+                ),
+                _buildLanguageOption(
+                  context: context,
+                  title: 'profile.arabic'.tr(),
+                  icon: Icons.language,
+                  locale: const Locale('ar'),
+                  isSelected: current.languageCode == 'ar',
+                ),
 
-    // Refresh all app data with new language
-    await LanguageChangeService.refreshAppData(
-      context,
-      selectedLanguage.langLocale,
-      selectedLanguage.isRtl,
+                SizedBox(height: MediaQuery.of(context).padding.bottom + 16),
+              ],
+            ),
+          ),
     );
-
-    // Restart the app widget tree to reload all data with new language
-    if (mounted) {
-      RestartWidget.restartApp(context);
-    }
   }
+
+  Widget _buildLanguageOption({
+    required BuildContext context,
+    required String title,
+    required IconData icon,
+    required Locale locale,
+    required bool isSelected,
+  }) {
+    return InkWell(
+      onTap: () async {
+        // close sheet first for snappier UX
+        Navigator.of(context).pop();
+
+        // change locale immediately (no app restart)
+        await context.setLocale(locale);
+        Get.updateLocale(locale); // if any GetX widgets rely on it
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'profile.language_updated_successfully'.tr(),
+                style: kAppTextStyle(),
+              ),
+            ),
+          );
+          setState(() {}); // refresh current screen texts if needed
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              color:
+                  isSelected
+                      ? AppColors.primary
+                      : AppColors.getSecondaryTextColor(context),
+              size: 24,
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                title,
+                style: kAppTextStyle(
+                  fontSize: 16,
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                  color:
+                      isSelected
+                          ? AppColors.primary
+                          : AppColors.getPrimaryTextColor(context),
+                ),
+              ),
+            ),
+            if (isSelected)
+              const Icon(Icons.check, color: AppColors.primary, size: 20),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _currentLanguageName(BuildContext context) =>
+      context.locale.languageCode == 'ar'
+          ? 'profile.arabic'.tr()
+          : 'profile.english'.tr();
 
   Future<void> _showThemeSelection() async {
     final themeController = Get.find<ThemeController>();
@@ -468,7 +433,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
                 const Divider(height: 1),
-                // Theme options
                 _buildThemeOption(
                   'profile.theme_light'.tr(),
                   Icons.light_mode,
@@ -572,7 +536,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
 
     final isLoggedIn = _profileData != null;
-
     final isRtl = Directionality.of(context) == ui.TextDirection.rtl;
 
     return Scaffold(
@@ -644,25 +607,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           // Compare button with badge
           Stack(
             children: [
-              // IconButton(
-              //   icon: SvgPicture.asset(
-              //     'assets/images/icons/compare.svg',
-              //     width: 24,
-              //     height: 24,
-              //     colorFilter: const ColorFilter.mode(
-              //       Colors.black,
-              //       BlendMode.srcIn,
-              //     ),
-              //   ),
-              //   onPressed: () {
-              //     Navigator.push(
-              //       context,
-              //       MaterialPageRoute(
-              //         builder: (context) => const CompareScreen(),
-              //       ),
-              //     );
-              //   },
-              // ),
               if (_compareCount > 0)
                 Positioned(
                   right: isRtl ? null : 6,
@@ -782,34 +726,43 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                     if (isLoggedIn) ...[
                       const SizedBox(height: 24),
-                      // My Orders Section
                       _buildMyOrdersSection(),
                       const SizedBox(height: 24),
                       _buildMenuItem(
                         'profile.manage_address'.tr(),
                         Icons.location_on_outlined,
-                        onTap:
-                            (context) => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder:
-                                    (context) => const ManageAddressScreen(),
+                        onTap: (context) {
+                          final userId = _extractUserId(_profileData);
+                          if (userId == null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('لم يتم العثور على رقم المستخدم'),
                               ),
-                            ),
-                      ),
-                    ],
-                    // Track order and support menu items - available for all users
-                    _buildMenuItem(
-                      'orders.track_order'.tr(),
-                      Icons.local_shipping_outlined,
-                      onTap:
-                          (context) => Navigator.push(
+                            );
+                            return;
+                          }
+                          Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (context) => const TrackingOrderScreen(),
+                              builder:
+                                  (context) =>
+                                      ManageAddressScreen(usersId: userId),
                             ),
-                          ),
-                    ),
+                          );
+                        },
+                      ),
+                    ],
+                    // _buildMenuItem(
+                    //   'orders.track_order'.tr(),
+                    //   Icons.local_shipping_outlined,
+                    //   onTap:
+                    //       (context) => Navigator.push(
+                    //         context,
+                    //         MaterialPageRoute(
+                    //           builder: (context) => const TrackingOrderScreen(),
+                    //         ),
+                    //       ),
+                    // ),
                     const Divider(height: 32),
                     Padding(
                       padding: const EdgeInsets.only(left: 16, bottom: 8),
@@ -825,23 +778,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                     ),
+
                     _buildMenuItem(
-                      'profile.help_center'.tr(),
-                      Icons.help_outline,
-                      onTap:
-                          (context) => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder:
-                                  (context) => WebViewScreen(
-                                    url: AppConfig.helpCenterUrl,
-                                    title: 'profile.help_center'.tr(),
-                                  ),
-                            ),
-                          ),
-                    ),
-                    _buildMenuItem(
-                      'profile.customer_service'.tr(),
+                      'profile.about_us'.tr(),
                       Icons.headset_mic_outlined,
                       onTap:
                           (context) => Navigator.push(
@@ -849,14 +788,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             MaterialPageRoute(
                               builder:
                                   (context) => WebViewScreen(
-                                    url: AppConfig.customerSupportUrl,
-                                    title: 'profile.customer_service'.tr(),
+                                    url: AppConfig.aboutUs,
+                                    title: 'profile.about_us'.tr(),
                                   ),
                             ),
                           ),
                     ),
                     _buildMenuItem(
-                      'profile.blog'.tr(),
+                      'profile.sizing_guide'.tr(),
                       Icons.article_outlined,
                       onTap:
                           (context) => Navigator.push(
@@ -864,8 +803,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             MaterialPageRoute(
                               builder:
                                   (context) => WebViewScreen(
-                                    url: AppConfig.blogUrl,
-                                    title: 'profile.blog'.tr(),
+                                    url: AppConfig.sizingGuide,
+                                    title: 'profile.sizing_guide'.tr(),
+                                  ),
+                            ),
+                          ),
+                    ),
+                    _buildMenuItem(
+                      'profile.terms_and_conditions'.tr(),
+                      Icons.help_outline,
+                      onTap:
+                          (context) => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder:
+                                  (context) => WebViewScreen(
+                                    url: AppConfig.termsAndConditions,
+                                    title: 'profile.terms_and_conditions'.tr(),
                                   ),
                             ),
                           ),
@@ -885,16 +839,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                     ),
+                    // _buildMenuItem(
+                    //   _selectedCurrency?.title ?? 'profile.currencies'.tr(),
+                    //   Icons.currency_exchange,
+                    //   onTap: (context) => _showCurrencySelection(),
+                    // ),
                     _buildMenuItem(
-                      _selectedCurrency?.title ?? 'profile.currencies'.tr(),
-                      Icons.currency_exchange,
-                      onTap: (context) => _showCurrencySelection(),
-                    ),
-                    _buildMenuItem(
-                      _selectedLanguage?.name ?? 'profile.languages'.tr(),
+                      _currentLanguageName(context),
                       Icons.language,
                       onTap: (context) => _showLanguageSelection(),
                     ),
+
                     Obx(() {
                       final themeController = Get.find<ThemeController>();
                       return _buildMenuItem(
@@ -903,7 +858,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         onTap: (context) => _showThemeSelection(),
                       );
                     }),
-                    // Settings menu item (only for logged in users)
                     if (isLoggedIn)
                       _buildMenuItem(
                         'profile.settings'.tr(),
@@ -916,7 +870,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                             ),
                       ),
-                    // Sign out button (only for logged in users)
                     if (isLoggedIn) ...[
                       const SizedBox(height: 32),
                       Padding(
@@ -925,18 +878,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           width: double.infinity,
                           child: ElevatedButton(
                             onPressed: () async {
-                              // Show confirmation dialog
                               final shouldSignOut = await showDialog<bool>(
                                 context: context,
                                 builder:
                                     (context) => AlertDialog(
+                                      backgroundColor:
+                                          AppColors.getBackgroundColor(context),
                                       title: Text(
                                         'profile.sign_out_confirmation_title'
                                             .tr(),
+                                        style: kAppTextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.bold,
+                                        ),
                                       ),
                                       content: Text(
                                         'profile.sign_out_confirmation_message'
                                             .tr(),
+                                        style: kAppTextStyle(
+                                          fontSize: 14,
+                                          color:
+                                              AppColors.getSecondaryTextColor(
+                                                context,
+                                              ),
+                                        ),
                                       ),
                                       actions: [
                                         TextButton(
@@ -944,24 +909,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                               () => Navigator.of(
                                                 context,
                                               ).pop(false),
-                                          child: Text('common.cancel'.tr()),
+                                          child: Text(
+                                            'common.cancel'.tr(),
+                                            style: kAppTextStyle(
+                                              fontSize: 14,
+                                              color:
+                                                  AppColors.getPrimaryTextColor(
+                                                    context,
+                                                  ),
+                                            ),
+                                          ),
                                         ),
                                         TextButton(
                                           onPressed:
                                               () => Navigator.of(
                                                 context,
                                               ).pop(true),
-                                          child: Text('profile.sign_out'.tr()),
+                                          child: Text(
+                                            'profile.sign_out'.tr(),
+                                            style: kAppTextStyle(
+                                              fontSize: 14,
+                                              color: AppColors.error,
+                                            ),
+                                          ),
                                         ),
                                       ],
                                     ),
                               );
-
                               if (shouldSignOut == true) {
                                 final authService = AuthService();
                                 await authService.signOut();
                               }
                             },
+
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.getSurfaceColor(
                                 context,
@@ -993,7 +973,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                     ],
-                    // Add bottom padding to make language selection easier to click
                     SizedBox(
                       height: MediaQuery.of(context).padding.bottom + 32,
                     ),
@@ -1010,74 +989,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildLoggedInHeader(bool isRtl) {
     return Row(
       children: [
-        // Profile image with edit button
-        GestureDetector(
-          onTap: () async {
-            final updatedData = await Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder:
-                    (context) => EditProfileScreen(profileData: _profileData!),
-              ),
-            );
-            if (updatedData != null && mounted) {
-              setState(() {
-                _profileData = updatedData;
-              });
-            }
-          },
-          child: Stack(
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
-                  color: Colors.white,
-                ),
-                child: ClipOval(
-                  child:
-                      _profileData?['avatar'] != null &&
-                              _profileData!['avatar'].isNotEmpty
-                          ? Image.network(
-                            _profileData!['avatar'],
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) {
-                              return _buildDefaultAvatar();
-                            },
-                            loadingBuilder: (context, child, loadingProgress) {
-                              if (loadingProgress == null) return child;
-                              return _buildDefaultAvatar();
-                            },
-                          )
-                          : _buildDefaultAvatar(),
-                ),
-              ),
-              Positioned(
-                right: isRtl ? null : 0,
-                left: isRtl ? 0 : null,
-                bottom: 0,
-                child: Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: const BoxDecoration(
-                    color: Colors.black,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.edit, color: Colors.white, size: 14),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 16),
-        // User info
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _profileData?['name'] ?? 'profile.user'.tr(),
+                _profileData?['fullName'] ?? 'profile.user'.tr(),
                 style: kAppTextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
@@ -1095,26 +1012,94 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ],
           ),
         ),
+        const SizedBox(width: 16),
+
+        GestureDetector(
+          onTap: () async {
+            final updatedData = await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder:
+                    (context) => EditProfileScreen(profileData: _profileData!),
+              ),
+            );
+            if (updatedData != null && mounted) {
+              setState(() {
+                _profileData = updatedData;
+              });
+            }
+          },
+          child: Container(
+            padding: const EdgeInsets.all(5),
+            decoration: const BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.all(Radius.circular(6)),
+            ),
+            child: const Icon(Icons.edit, color: Colors.white, size: 18),
+          ),
+          // Stack(
+          //   children: [
+          //     Container(
+          //       width: 56,
+          //       height: 56,
+          //       decoration: BoxDecoration(
+          //         shape: BoxShape.circle,
+          //         border: Border.all(color: Colors.white, width: 2),
+          //         color: Colors.white,
+          //       ),
+          //       child: ClipOval(
+          //         child:
+          //             _profileData?['avatar'] != null &&
+          //                     _profileData!['avatar'].isNotEmpty
+          //                 ? Image.network(
+          //                   _profileData!['avatar'],
+          //                   fit: BoxFit.cover,
+          //                   errorBuilder: (context, error, stackTrace) {
+          //                     return _buildDefaultAvatar();
+          //                   },
+          //                   loadingBuilder: (context, child, loadingProgress) {
+          //                     if (loadingProgress == null) return child;
+          //                     return _buildDefaultAvatar();
+          //                   },
+          //                 )
+          //                 : _buildDefaultAvatar(),
+          //       ),
+          //     ),
+          //     Positioned(
+          //       right: isRtl ? null : 0,
+          //       left: isRtl ? 0 : null,
+          //       bottom: 0,
+          //       child: Container(
+          //         padding: const EdgeInsets.all(4),
+          //         decoration: const BoxDecoration(
+          //           color: Colors.black,
+          //           shape: BoxShape.circle,
+          //         ),
+          //         child: const Icon(Icons.edit, color: Colors.white, size: 14),
+          //       ),
+          //     ),
+          //   ],
+          // ),
+        ),
       ],
     );
   }
 
-  Widget _buildDefaultAvatar() {
-    return Container(
-      width: 56,
-      height: 56,
-      decoration: const BoxDecoration(
-        color: Colors.grey,
-        shape: BoxShape.circle,
-      ),
-      child: const Icon(Icons.person, color: Colors.white, size: 28),
-    );
-  }
+  // Widget _buildDefaultAvatar() {
+  //   return Container(
+  //     width: 56,
+  //     height: 56,
+  //     decoration: const BoxDecoration(
+  //       color: Colors.grey,
+  //       shape: BoxShape.circle,
+  //     ),
+  //     child: const Icon(Icons.person, color: Colors.white, size: 28),
+  //   );
+  // }
 
   Widget _buildLoggedOutHeader() {
     return Row(
       children: [
-        // App logo
         Container(
           width: 56,
           height: 56,
@@ -1126,7 +1111,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           child: SvgPicture.asset('assets/svg/iconLogo.svg'),
         ),
         const SizedBox(width: 16),
-        // Welcome text
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1160,7 +1144,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Section header with "View All" link
+          // header
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -1192,7 +1176,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ],
           ),
           const SizedBox(height: 16),
-          // Order status cards
+          // cards
           Row(
             children: [
               Expanded(
@@ -1224,34 +1208,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _buildOrderStatusCard(
-                  'common.reviews'.tr(),
-                  Icons.star_outline,
-                  () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const ReviewsScreen(),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _buildOrderStatusCard(
-                  'orders.returns'.tr(),
-                  Icons.keyboard_return,
-                  () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder:
-                          (context) =>
-                              const OrdersScreen(initialFilter: 'cancelled'),
-                    ),
-                  ),
-                ),
-              ),
+              // const SizedBox(width: 12),
+              // Expanded(
+              //   child: _buildOrderStatusCard(
+              //     'common.reviews'.tr(),
+              //     Icons.star_outline,
+              //     () => Navigator.push(
+              //       context,
+              //       MaterialPageRoute(
+              //         builder: (context) => const ReviewsScreen(),
+              //       ),
+              //     ),
+              //   ),
+              // ),
+              // const SizedBox(width: 12),
+              // Expanded(
+              //   child: _buildOrderStatusCard(
+              //     'orders.returns'.tr(),
+              //     Icons.keyboard_return,
+              //     () => Navigator.push(
+              //       context,
+              //       MaterialPageRoute(
+              //         builder:
+              //             (context) =>
+              //                 const OrdersScreen(initialFilter: 'cancelled'),
+              //       ),
+              //     ),
+              //   ),
+              // ),
             ],
           ),
         ],
@@ -1347,32 +1331,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
       backgroundColor: AppColors.getBackgroundColor(context),
       body: Column(
         children: [
-          // Header skeleton
           _buildHeaderSkeleton(),
-          // Menu items skeleton
           Expanded(
             child: SingleChildScrollView(
               physics: const NeverScrollableScrollPhysics(),
               child: Column(
                 children: [
                   const SizedBox(height: 32),
-                  // Sign in section skeleton
                   _buildSignInSectionSkeleton(),
                   const SizedBox(height: 24),
-                  // Orders section skeleton
                   _buildOrdersSectionSkeleton(),
                   const SizedBox(height: 24),
-                  // Menu items skeleton
                   _buildMenuItemsSkeleton(itemCount: 2),
                   const SizedBox(height: 32),
-                  // Support section skeleton
                   _buildSectionHeaderSkeleton(),
                   _buildMenuItemsSkeleton(itemCount: 3),
                   const SizedBox(height: 32),
-                  // Settings section skeleton
                   _buildSectionHeaderSkeleton(),
                   _buildMenuItemsSkeleton(itemCount: 2),
-                  // Add bottom padding to match main screen
                   SizedBox(height: MediaQuery.of(context).padding.bottom + 32),
                 ],
               ),
@@ -1386,7 +1362,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildHeaderSkeleton() {
     return Column(
       children: [
-        // AppBar skeleton
         Container(
           height: kToolbarHeight,
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1404,7 +1379,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ],
           ),
         ),
-        // Profile header skeleton
         Container(
           width: double.infinity,
           padding: const EdgeInsets.all(16),
@@ -1417,7 +1391,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
           child: Row(
             children: [
-              // Profile image skeleton
               Container(
                 width: 56,
                 height: 56,
@@ -1428,7 +1401,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
               const SizedBox(width: 16),
-              // User info skeleton
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1465,7 +1437,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Column(
         children: [
-          // Title skeleton
           Container(
             width: double.infinity,
             height: 18,
@@ -1475,7 +1446,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          // Subtitle skeleton
           Container(
             width: 250,
             height: 14,
@@ -1494,7 +1464,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 24),
-          // Button skeleton
           Container(
             width: double.infinity,
             height: 56,
@@ -1514,7 +1483,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Section header skeleton
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -1537,7 +1505,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ],
           ),
           const SizedBox(height: 16),
-          // Order status cards skeleton
           Row(
             children: [
               Expanded(child: _buildOrderStatusCardSkeleton()),
@@ -1613,7 +1580,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: [
-          // Icon skeleton
           Container(
             width: 24,
             height: 24,
@@ -1623,7 +1589,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(width: 16),
-          // Title skeleton
           Expanded(
             child: Container(
               width: double.infinity,
@@ -1635,7 +1600,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
           const SizedBox(width: 16),
-          // Arrow skeleton
           Container(
             width: 20,
             height: 20,

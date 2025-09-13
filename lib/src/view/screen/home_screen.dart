@@ -17,7 +17,8 @@ import 'package:martfury/src/view/screen/webview_screen.dart';
 import 'package:martfury/src/view/widget/countdown_timer.dart';
 import 'package:martfury/src/view/widget/header.dart';
 import 'package:martfury/src/view/widget/product_slider.dart';
-import 'package:martfury/src/view/widget/recently_viewed_slider.dart';
+
+import '../widget/hero_carousel.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -45,6 +46,13 @@ class _HomeScreenState extends State<HomeScreen> {
     _categoriesPageController.dispose();
     super.dispose();
   }
+
+  final List<HeroSlide> _heroSlides = const [
+    HeroSlide.video('assets/images/imageSlide3.mp4'),
+    HeroSlide.image('assets/images/imageSlide6.jpg'),
+    HeroSlide.image('assets/images/imageSlide5.jpg'),
+    HeroSlide.image('assets/images/imageSlide7.jpg'),
+  ];
 
   void _onScroll() {
     if (_scrollController.offset > 100 && !_isHeaderCollapsed) {
@@ -181,7 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(height: 8),
           Container(
-            height: 280,
+            height: 340,
 
             padding: const EdgeInsets.symmetric(horizontal: 16.0),
             child: PageView.builder(
@@ -208,7 +216,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   physics: const NeverScrollableScrollPhysics(),
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 3,
-                    childAspectRatio: 1.0,
+                    childAspectRatio: 0.78,
                     crossAxisSpacing: 8,
                     mainAxisSpacing: 12,
                   ),
@@ -268,6 +276,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   productScreen: ProductScreen(
                     categoryId: category.id,
                     categoryName: category.name,
+                    categorySlug: category.slug,
                   ),
                 ),
           ),
@@ -285,9 +294,9 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(
           children: [
             Expanded(
-              flex: 3,
+              flex: 4,
               child: Container(
-                margin: const EdgeInsets.all(12),
+                margin: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: AppColors.getCardBackgroundColor(context),
                   borderRadius: BorderRadius.circular(8),
@@ -330,21 +339,23 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             Expanded(
-              flex: 1,
+              flex: 2,
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8.0,
-                  vertical: 4.0,
+                padding: const EdgeInsets.only(
+                  left: 8.0,
+                  right: 8.0,
+                  bottom: 2.0,
                 ),
                 child: Text(
                   category.name,
+                  maxLines: 2,
+
                   style: kAppTextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: AppColors.getSecondaryTextColor(context),
                   ),
                   textAlign: TextAlign.center,
-                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -539,30 +550,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                height: 24,
-                width: 180,
-                decoration: BoxDecoration(
-                  color: AppColors.getSkeletonColor(context),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-              ),
-              Container(
-                height: 16,
-                width: 40,
-                decoration: BoxDecoration(
-                  color: AppColors.getSkeletonColor(context),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-            ],
-          ),
-        ),
         Container(
           height: 320,
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
@@ -746,7 +733,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                               product['name'] ?? '',
                                               maxLines: 2,
                                               overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
+                                              style: kAppTextStyle(
                                                 fontSize: 13,
                                                 fontWeight: FontWeight.w500,
                                                 color:
@@ -818,7 +805,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                                             1,
                                                           ) ??
                                                       '',
-                                                  style: TextStyle(
+                                                  style: kAppTextStyle(
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w500,
                                                     color:
@@ -831,7 +818,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                                 Flexible(
                                                   child: Text(
                                                     '(${product['reviews_count'] ?? 0})',
-                                                    style: TextStyle(
+                                                    style: kAppTextStyle(
                                                       fontSize: 11,
                                                       color:
                                                           AppColors.getSecondaryTextColor(
@@ -862,7 +849,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                               ),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
+                                              style: kAppTextStyle(
                                                 fontSize: 10,
                                                 color:
                                                     AppColors.getSecondaryTextColor(
@@ -1126,9 +1113,6 @@ class _HomeScreenState extends State<HomeScreen> {
       return const SizedBox.shrink(); // No ads configured, no skeleton
     }
 
-    final isOddLength = adKeys.length % 2 == 1;
-    final smallAdsCount = isOddLength ? adKeys.length - 1 : adKeys.length;
-    final smallAdsRows = (smallAdsCount / 2).ceil();
     final isRtl = Directionality.of(context) == ui.TextDirection.rtl;
 
     return Padding(
@@ -1136,60 +1120,17 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Column(
         children: [
           // Large ad placeholder (only if odd number of ads)
-          if (isOddLength) ...[
-            Container(
-              width: double.infinity,
-              height: 120,
-              decoration: BoxDecoration(
-                color: AppColors.getSkeletonColor(context),
-                borderRadius: BorderRadius.circular(8),
-              ),
+          Container(
+            width: double.infinity,
+            height: 120,
+            decoration: BoxDecoration(
+              color: AppColors.getSkeletonColor(context),
+              borderRadius: BorderRadius.circular(8),
             ),
-            const SizedBox(height: 8),
-          ],
+          ),
+          const SizedBox(height: 8),
 
           // Small ads rows
-          ...List.generate(smallAdsRows, (rowIndex) {
-            final startIndex = rowIndex * 2;
-            final hasSecondAd = startIndex + 1 < smallAdsCount;
-
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8.0),
-              child: Row(
-                children: [
-                  // First ad in the row
-                  Expanded(
-                    child: Container(
-                      height: 96,
-                      margin: EdgeInsets.only(
-                        right: isRtl ? 0.0 : 4.0,
-                        left: isRtl ? 4.0 : 0.0,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.getSkeletonColor(context),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                  ),
-                  // Second ad in the row (if exists)
-                  if (hasSecondAd)
-                    Expanded(
-                      child: Container(
-                        height: 96,
-                        margin: EdgeInsets.only(
-                          left: isRtl ? 0.0 : 4.0,
-                          right: isRtl ? 4.0 : 0.0,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.getSkeletonColor(context),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            );
-          }),
         ],
       ),
     );
@@ -1684,8 +1625,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildAdsSection(context, controller),
+                    HeroCarousel(
+                      slides: _heroSlides,
+                      height: 160,
+                      borderRadius: 16,
+
+                      autoPlay: true,
+                      autoPlayInterval: const Duration(seconds: 4),
+                      accent: AppColors.primary,
+                      overlayFrom: Colors.transparent,
+                      contentPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    ),
                     _buildFeaturedCategoriesSection(context, controller),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     _buildFeaturedBrandsSection(context, controller),
                     const SizedBox(height: 16),
                     if (controller.flashSaleProducts.isNotEmpty) ...[
@@ -1732,8 +1684,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                 .toList(),
                       ),
                     ),
-                    const RecentlyViewedSlider(),
-                    const SizedBox(height: 16),
+                    // const RecentlyViewedSlider(),
+                    // const SizedBox(height: 16),
                   ],
                 ),
               ),

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
@@ -60,7 +59,7 @@ class _ProductScreenState extends State<ProductScreen> {
 
   List<Product> _products = [];
 
-  /// نجمع فيها كل الفلاتر المفعلة (min/max price, brands, tags, colorId, stoneId, ...)
+  /// نجمع فيها كل الفلاتر المفعلة (min/max price, brands, tags, colorId, stones, ...)
   Map<String, dynamic> _filterParams = {};
   String? _title;
 
@@ -89,7 +88,7 @@ class _ProductScreenState extends State<ProductScreen> {
       _filterParams['brands'] = [widget.brandId];
     }
 
-    _title = widget.categoryName ?? widget.brandName ?? 'explorer.title'.tr();
+    _title = widget.categoryName ?? 'explorer.title'.tr();
 
     _fetchProducts(); // أول تحميل
     _loadCartCount();
@@ -132,14 +131,11 @@ class _ProductScreenState extends State<ProductScreen> {
     for (final p in products) {
       final id = p.id;
 
-      // عندنا قيمة بالكاش؟ سيب
       if (_ratingAvg.containsKey(id) && _ratingCount.containsKey(id)) continue;
 
-      // لو الموديل رجّع 0 أو null هنهيدر
       final modelAvg = (p.reviewsAvg is num) ? (p.reviewsAvg?.toDouble()) : 0.0;
-      final modelCount = p.reviewsCount  ;
+      final modelCount = p.reviewsCount;
       if (modelAvg! > 0 && modelCount > 0) {
-        // خزّن اللي راجع من السيرفر مباشرة
         _ratingAvg[id] = modelAvg;
         _ratingCount[id] = modelCount;
         continue;
@@ -160,36 +156,42 @@ class _ProductScreenState extends State<ProductScreen> {
     }
   }
 
-  /// تحميل المنتجات (أول صفحة أو المزيد)
   Future<void> _fetchProducts({bool reset = true}) async {
     // ---- helpers (local) ----
-    int? _pInt(dynamic v) => v is int ? v : int.tryParse('$v');
-    double? _pDouble(dynamic v) =>
+    int? pInt(dynamic v) => v is int ? v : int.tryParse('$v');
+    double? pDouble(dynamic v) =>
         v is num ? v.toDouble() : double.tryParse('$v');
 
-    // map _sortBy -> (sortCol, sortType) like the website
+    // map _sortBy -> (sortCol, sortType) + order (لـ /search)
     String? sortCol;
     String? sortType;
+    String? orderForSearch; // يُمرّر كما هو للـ /search
+
     switch (_sortBy) {
-      case 'date_desc': // الأحدث أولاً
+      case 'date_desc':
         sortCol = 'createdAt';
         sortType = 'DESC';
+        orderForSearch = 'date_desc';
         break;
-      case 'date_asc': // الأقدم أولاً
+      case 'date_asc':
         sortCol = 'createdAt';
         sortType = 'ASC';
+        orderForSearch = 'date_asc';
         break;
-      case 'price_asc': // السعر من الأقل للأعلى
+      case 'price_asc':
         sortCol = 'price';
         sortType = 'ASC';
+        orderForSearch = 'price_asc';
         break;
-      case 'price_desc': // السعر من الأعلى للأقل
+      case 'price_desc':
         sortCol = 'price';
         sortType = 'DESC';
+        orderForSearch = 'price_desc';
         break;
       default:
         sortCol = null;
         sortType = null;
+        orderForSearch = null;
     }
 
     try {
@@ -202,49 +204,80 @@ class _ProductScreenState extends State<ProductScreen> {
       }
 
       // read filter values (color / stone / price)
-      final int? colorId = _pInt(
+      final int? colorId = pInt(
         _filterParams['colorId'] ?? _filterParams['colorsId'],
       );
-      final int? stoneId = _pInt(
+      final int? stoneId = pInt(
         _filterParams['stoneId'] ?? _filterParams['stones'],
       );
-      final double? minPrice = _pDouble(
+      final double? minPrice = pDouble(
         _filterParams['min_price'] ?? _filterParams['minPrice'],
       );
-      final double? maxPrice = _pDouble(
+      final double? maxPrice = pDouble(
         _filterParams['max_price'] ?? _filterParams['maxPrice'],
       );
+
+      // هل عندنا فلاتر محلية (اللي الـ /search مش بيدعمها)؟
+      final bool hasLocalOnlyFilters =
+          (stoneId != null) || (minPrice != null) || (maxPrice != null);
 
       Map<String, dynamic> response;
 
       if (widget.categorySlug != null && widget.categorySlug!.isNotEmpty) {
-        // Category screen (same API as website)
-        debugPrint(
-          '[UI] fetchProducts reset=$reset, page=$_currentPage, sort=$_sortBy, slug=${widget.categorySlug}, parent=${widget.parentSlug}',
-        );
-        debugPrint('[UI] filterParams = ${jsonEncode(_filterParams)}');
-
+        // شاشة فئة (زي الموقع) — السيرفر بيدعم color/stone/price + sortCol/sortType
         response = await _productService.getProductsByCategorySlug(
           slug: widget.categorySlug!,
           parentSlug: widget.parentSlug,
           page: _currentPage,
-          limit: 12, // الموقع يستخدم 12
+          limit: 12,
           colorId: colorId,
           stoneId: stoneId,
           minPrice: minPrice,
           maxPrice: maxPrice,
-          sortCol: sortCol, // ⬅️ will append &sortCol=..&sortType=..
-          sortType: sortType, // ⬅️ only when not null
+          sortCol: sortCol,
+          sortType: sortType,
         );
       } else {
-        // Legacy/global search endpoint
-        response = await _productService.searchDashboardProducts(
-          filter: _filterParams,
-          // الـ endpoint القديم بيقبل كلمة الـ sort كما هي، فبنمرر قيمة المفتاح.
-          order: _sortBy == 'default_sorting' ? null : _sortBy,
-          page: _currentPage,
-          limit: 10,
-        );
+        // شاشة الاستكشاف العامة
+        if (!hasLocalOnlyFilters) {
+          // مفيش فلاتر محلية → استخدم الـ /search مباشرة
+          // ونمرر order زي ما هو علشان الـ total يطلع كامل (1172)
+          response = await _productService.searchDashboardProducts(
+            filter: _filterParams,
+            order: orderForSearch == 'default_sorting' ? null : orderForSearch,
+            page: _currentPage,
+            // خليه 24/36/48 حسب ما تحب في الشبكة
+            limit: 24,
+          );
+        } else {
+          // في فلاتر محلية (stones/min/max) → فلترة محلية
+          // هنشيل الفلاتر دي من النداء ونعملها محليًا
+          final Map<String, dynamic> safeFilter =
+              Map<String, dynamic>.from(_filterParams)
+                ..remove('min_price')
+                ..remove('max_price')
+                ..remove('minPrice')
+                ..remove('maxPrice')
+                ..remove('stoneId')
+                ..remove('stones');
+
+          // لو الـ /search مش بيدعم اللون، ممكن تشيل السطور دي:
+          // ..remove('colorId')
+          // ..remove('colorsId');
+
+          response = await _productService
+              .searchDashboardProductsClientFiltered(
+                page: _currentPage,
+                perPage: 24,
+                safeFilter: safeFilter,
+                colorId: colorId,
+                stoneId: stoneId,
+                minPrice: minPrice,
+                maxPrice: maxPrice,
+                sortCol: sortCol,
+                sortType: sortType,
+              );
+        }
       }
 
       // ---- normalize & update UI ----
@@ -265,10 +298,6 @@ class _ProductScreenState extends State<ProductScreen> {
               as int? ??
           _currentPage;
 
-      debugPrint(
-        '[UI] received: list=${products.length}, total=$totalProducts, lastPage=$lastPage, current=$current',
-      );
-
       if (mounted) {
         setState(() {
           if (reset) {
@@ -276,14 +305,15 @@ class _ProductScreenState extends State<ProductScreen> {
           } else {
             _products.addAll(products);
           }
-          _totalProducts = totalProducts;
+          _totalProducts =
+              totalProducts; // هتظهر 1172 لما نستخدم /search المباشر
           _lastPage = lastPage;
           _isLoading = false;
           _isLoadingMore = false;
         });
       }
 
-      // هيدرايت التقييمات للكروت الظاهرة (لا يمنع الـ UI)
+      // هيدرايت التقييمات (async)
       // ignore: unawaited_futures
       _hydrateRatingsFor(products);
     } catch (e) {
@@ -309,34 +339,33 @@ class _ProductScreenState extends State<ProductScreen> {
     await _fetchProducts(reset: false);
   }
 
-  /// هل توجد فلاتر فعّالة حاليًا (بخلاف الفئة/الماركة الابتدائية)؟
   bool get _hasActiveFilters {
     if (_filterParams.isEmpty) return false;
 
     int active = 0;
 
-    // Price
     if (_filterParams['min_price'] != null ||
         _filterParams['max_price'] != null) {
       active++;
     }
 
-    // Color / Stone
-    int? _parseInt(dynamic v) => v is int ? v : int.tryParse('$v');
-    if (_parseInt(_filterParams['colorId'] ?? _filterParams['colorsId']) !=
-        null)
+    int? parseInt(dynamic v) => v is int ? v : int.tryParse('$v');
+    if (parseInt(_filterParams['colorId'] ?? _filterParams['colorsId']) !=
+        null) {
       active++;
-    if (_parseInt(_filterParams['stoneId'] ?? _filterParams['stones']) != null)
+    }
+    if (parseInt(_filterParams['stones'] ?? _filterParams['stones']) != null) {
       active++;
+    }
 
-    // باقي القوائم (brands/categories/tags...)
     _filterParams.forEach((key, value) {
       if (key == 'min_price' || key == 'max_price') return;
       if (key == 'colorId' ||
           key == 'colorsId' ||
-          key == 'stoneId' ||
-          key == 'stones')
+          key == 'stones' ||
+          key == 'stones') {
         return;
+      }
 
       if (value is List && value.isNotEmpty) {
         if (key == 'categories' &&
@@ -396,7 +425,7 @@ class _ProductScreenState extends State<ProductScreen> {
                 )
                 : null,
         title: Text(
-          _title ?? 'explorer.title'.tr(),
+          widget.categoryName ?? 'explorer.title'.tr(),
           style: kAppTextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w600,
@@ -587,12 +616,11 @@ class _ProductScreenState extends State<ProductScreen> {
                                     child: Align(
                                       alignment: Alignment.centerLeft,
                                       child: Text(
-                                        'Sort by: ${entry.value}',
+                                        '${entry.value}',
                                         style: kAppTextStyle(
                                           fontSize: 14,
                                           color: Colors.grey.shade700,
                                           fontWeight: FontWeight.w500,
-                                          height: 1.0,
                                         ),
                                         overflow: TextOverflow.ellipsis,
                                       ),
@@ -610,12 +638,11 @@ class _ProductScreenState extends State<ProductScreen> {
                                 return Align(
                                   alignment: Alignment.centerLeft,
                                   child: Text(
-                                    'Sort by: ${entry.value}',
+                                    '${entry.value}',
                                     style: kAppTextStyle(
                                       fontSize: 14,
                                       color: Colors.grey.shade700,
                                       fontWeight: FontWeight.w500,
-                                      height: 1.0,
                                     ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -723,14 +750,11 @@ class _ProductScreenState extends State<ProductScreen> {
                               if (widget.brandId != null) {
                                 _filterParams['brands'] = [widget.brandId];
                               }
-                              // NEW: فضّي color/stone
                               _filterParams.remove('colorId');
-                              _filterParams.remove('stoneId');
+                              _filterParams.remove('stones');
 
                               _title =
-                                  widget.categoryName ??
-                                  widget.brandName ??
-                                  'explorer.title'.tr();
+                                  widget.categoryName ?? 'explorer.title'.tr();
                               _currentPage = 1;
                             });
                             _fetchProducts();
@@ -856,7 +880,7 @@ class _ProductScreenState extends State<ProductScreen> {
       padding: const EdgeInsets.all(16),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
-        childAspectRatio: 0.68,
+        childAspectRatio: 0.66,
         crossAxisSpacing: 16,
         mainAxisSpacing: 16,
       ),
@@ -868,8 +892,8 @@ class _ProductScreenState extends State<ProductScreen> {
         final product = _products[index];
         final pid = product.id;
 
-        final ratingAvgFromCache = _ratingAvg[pid] ;
-        final ratingCountFromCache =  _ratingCount[pid];
+        final ratingAvgFromCache = _ratingAvg[pid];
+        final ratingCountFromCache = _ratingCount[pid];
 
         return ProductCard(
           imageUrl: product.getThumbnailUrl(),
@@ -879,21 +903,19 @@ class _ProductScreenState extends State<ProductScreen> {
           originalPriceFormatted: product.originalPriceFormatted,
           originalPrice: product.originalPrice ?? 0,
           seller: product.store?.name,
-           rating:
+          rating:
               ratingAvgFromCache ??
               ((product.reviewsAvg is num && product.reviewsAvg! > 0)
                   ? product.reviewsAvg?.toDouble()
                   : null),
           reviewsCount:
               ratingCountFromCache ??
-              ((product.reviewsCount > 0)
-                  ? product.reviewsCount
-                  : null),
+              ((product.reviewsCount > 0) ? product.reviewsCount : null),
           onTap: () async {
             final args =
                 (widget.categorySlug != null && widget.categorySlug!.isNotEmpty)
-                    ? {'id': product.id} // افتح التفاصيل بالـ id
-                    : {'slug': product.slug}; // النظام القديم
+                    ? {'id': product.id}
+                    : {'slug': product.slug};
 
             final result = await Navigator.push(
               context,
@@ -902,9 +924,7 @@ class _ProductScreenState extends State<ProductScreen> {
               ),
             );
 
-            // رجعت تقييمات محدثة؟
-            if (result is Map &&
-                result['pid'] == product.id) {
+            if (result is Map && result['pid'] == product.id) {
               final avg = (result['avg'] as num?)?.toDouble();
               final count = (result['count'] as num?)?.toInt();
               if (avg != null && count != null && mounted) {
@@ -945,8 +965,8 @@ class _ProductScreenState extends State<ProductScreen> {
         final product = _products[index];
         final pid = product.id;
 
-        final ratingAvgFromCache =  _ratingAvg[pid] ;
-        final ratingCountFromCache =  _ratingCount[pid] ;
+        final ratingAvgFromCache = _ratingAvg[pid];
+        final ratingCountFromCache = _ratingCount[pid];
 
         return Container(
           margin: const EdgeInsets.only(bottom: 16),
@@ -965,9 +985,7 @@ class _ProductScreenState extends State<ProductScreen> {
                     : null),
             reviewsCount:
                 ratingCountFromCache ??
-                ((product.reviewsCount > 0)
-                    ? product.reviewsCount
-                    : null),
+                ((product.reviewsCount > 0) ? product.reviewsCount : null),
             onTap: () async {
               final args =
                   (widget.categorySlug != null &&
@@ -982,8 +1000,7 @@ class _ProductScreenState extends State<ProductScreen> {
                 ),
               );
 
-              if (result is Map &&
-                  result['pid'] == product.id) {
+              if (result is Map && result['pid'] == product.id) {
                 final avg = (result['avg'] as num?)?.toDouble();
                 final count = (result['count'] as num?)?.toInt();
                 if (avg != null && count != null && mounted) {

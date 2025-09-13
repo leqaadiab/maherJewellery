@@ -93,7 +93,7 @@ class ProductCard extends StatelessWidget {
                 children: [
                   // Title with fixed height for 2 lines
                   SizedBox(
-                    height: 11 * 1.2 * 2, // fontSize * lineHeight * maxLines
+                    height: 12.7 * 1.2 * 2, // fontSize * lineHeight * maxLines
                     child: Text(
                       title,
                       maxLines: 2,

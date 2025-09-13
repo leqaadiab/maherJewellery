@@ -273,7 +273,6 @@ class _HeaderState extends State<Header> {
                 },
                 child: Container(
                   height: 40,
-                  padding: const EdgeInsets.only(right: 12),
                   decoration: BoxDecoration(
                     color: AppColors.getSurfaceColor(context),
                     borderRadius: BorderRadius.circular(8),
@@ -284,7 +283,7 @@ class _HeaderState extends State<Header> {
                         // In RTL: text first, then search button on the left
                         Expanded(
                           child: Padding(
-                            padding: const EdgeInsets.only(left: 10),
+                            padding: const EdgeInsets.only(left: 10, right: 10),
                             child: Text(
                               context.tr('common.search_placeholder'),
                               style: kAppTextStyle(
@@ -324,7 +323,7 @@ class _HeaderState extends State<Header> {
                         // In LTR: text first, then search button on the right
                         Expanded(
                           child: Padding(
-                            padding: const EdgeInsets.only(left: 10),
+                            padding: const EdgeInsets.only(left: 10, right: 10),
                             child: Text(
                               context.tr('common.search_placeholder'),
                               style: kAppTextStyle(

@@ -13,17 +13,27 @@ class AppConfig {
 
   static List<String>? adKeys = dotenv.env['AD_KEYS']?.split(',');
 
-  /// 🔹 مسار الملفات القديم (لو في أماكن تانية لسه بتستخدمه)
-  static String filesBaseUrl = '$apiBaseUrl/uploads/';
+  // /// 🔹 مسار الملفات القديم (لو في أماكن تانية لسه بتستخدمه)
+  // static String filesBaseUrl = '$apiBaseUrl/uploads/';
 
   /// 🔹 مسار الصور المعتمد
   /// نقرأ IMAGES_BASE_PATH من .env لو موجود، وإلا نستخدم /uploads
   static String get imagesBaseUrl {
-    final path = dotenv.env['IMAGES_BASE_PATH'] ?? '/uploads';
-    final normalized =
-        path.startsWith('/') ? path.substring(1) : path; // remove leading '/'
-    return '$apiBaseUrl/$normalized';
+    final raw = (dotenv.env['IMAGES_BASE_PATH'] ?? '/uploads').trim();
+    String base;
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      base = raw;
+    } else {
+      final normalized =
+          raw.startsWith('/') ? raw.substring(1) : raw; // remove leading '/'
+      base = '$apiBaseUrl/$normalized';
+    }
+    // remove trailing slashes
+    return base.replaceAll(RegExp(r'/+$'), '');
   }
+
+  // ✅ لو لسه في أماكن بتستخدم filesBaseUrl، خليه Getter بيرجع imagesBaseUrl
+  static String get filesBaseUrl => imagesBaseUrl;
 
   /// ✅ فلاج لتجاوز SSL في التطوير فقط (يتاخد من .env)
   static bool get allowInsecureSslForDev {
@@ -31,14 +41,18 @@ class AppConfig {
     return v == 'true';
   }
 
-  static String helpCenterUrl =
-      dotenv.env['HELP_CENTER_URL'] ??
-      'https://ecommerce-api.botble.com/contact';
-  static String customerSupportUrl =
-      dotenv.env['CUSTOMER_SUPPORT_URL'] ??
-      'https://ecommerce-api.botble.com/contact';
-  static String blogUrl =
-      dotenv.env['BLOG_URL'] ?? 'https://ecommerce-api.botble.com/blog';
+  static bool get useGlobalHttpOverrides =>
+      (dotenv.env['USE_GLOBAL_HTTP_OVERRIDES_FOR_SSL'] ?? 'false')
+          .toLowerCase() ==
+      'true';
+  static String aboutUs =
+      dotenv.env['ABOUT_US'] ?? 'https://maherjewellery.com.sa/about-us#faqs';
+  static String sizingGuide =
+      dotenv.env['SIZING_GUIDE'] ??
+      'https://maherjewellery.com.sa/pages/sizing-guide';
+  static String termsAndConditions =
+      dotenv.env['TERMS_AND_CONDITIONS'] ??
+      'https://maherjewellery.com.sa/pages/6/Terms%20&%20Conditions';
 
   // Language Configuration
   static String get defaultLanguage =>

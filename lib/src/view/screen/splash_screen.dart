@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:martfury/src/service/token_service.dart';
@@ -15,32 +17,61 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   late AnimationController _controller;
-  late Animation<double> _fadeAnimation;
-  late Animation<double> _scaleAnimation;
+
+  late Animation<double> _bgRadius;
+  late Animation<double> _logoScale;
+  late Animation<double> _logoOpacity;
+  late Animation<double> _ringProgress;
 
   @override
   void initState() {
     super.initState();
 
-    // Initialize animations
     _controller = AnimationController(
-      duration: const Duration(milliseconds: 1500),
+      duration: const Duration(milliseconds: 2200),
       vsync: this,
     );
 
-    _fadeAnimation = Tween<double>(
-      begin: 0.0,
-      end: 1.0,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeIn));
+    _bgRadius = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.8, curve: Curves.easeOutCubic),
+    ).drive(Tween<double>(begin: 0.2, end: 1.0));
 
-    _scaleAnimation = Tween<double>(
-      begin: 0.8,
-      end: 1.0,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutBack));
+    _logoScale = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween(
+          begin: 2.2,
+          end: 1.0,
+        ).chain(CurveTween(curve: Curves.easeOutCubic)),
+        weight: 70,
+      ),
+      TweenSequenceItem(
+        tween: Tween(
+          begin: 1.0,
+          end: 0.94,
+        ).chain(CurveTween(curve: Curves.easeInOut)),
+        weight: 15,
+      ),
+      TweenSequenceItem(
+        tween: Tween(
+          begin: 0.94,
+          end: 1.0,
+        ).chain(CurveTween(curve: Curves.easeOutBack)),
+        weight: 15,
+      ),
+    ]).animate(_controller);
 
-    // Start animation and check auth
-    _controller.forward();
-    _checkAuthAndRedirect();
+    _logoOpacity = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.55, curve: Curves.easeIn),
+    );
+
+    _ringProgress = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.2, 0.9, curve: Curves.easeOutCubic),
+    );
+
+    _playAndRedirect();
   }
 
   @override
@@ -49,27 +80,23 @@ class _SplashScreenState extends State<SplashScreen>
     super.dispose();
   }
 
-  Future<void> _checkAuthAndRedirect() async {
-    await Future.delayed(
-      const Duration(seconds: 3),
-    ); // Show splash for 3 seconds
+  Future<void> _playAndRedirect() async {
+    _controller.forward();
+    final tokenFuture = TokenService.getToken();
 
-    if (!mounted) return;
-
-    final token = await TokenService.getToken();
+    final token = await tokenFuture;
+    await _controller.forward();
 
     if (!mounted) return;
 
     if (token != null) {
-      // User is logged in, go to main screen
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => const MainScreen()),
-      );
+      Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute(builder: (_) => const MainScreen()));
     } else {
-      // User is not logged in, go to start screen
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => const StartScreen()),
-      );
+      Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute(builder: (_) => const StartScreen()));
     }
   }
 
@@ -77,29 +104,94 @@ class _SplashScreenState extends State<SplashScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.primary,
-      body: Center(
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, child) {
-            return FadeTransition(
-              opacity: _fadeAnimation,
-              child: ScaleTransition(
-                scale: _scaleAnimation,
+      body: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0, -0.2),
+                    radius: _bgRadius.value,
+                    colors: [
+                      AppColors.primary.withOpacity(0.15),
+                      AppColors.primary,
+                    ],
+                  ),
+                ),
+              ),
+
+              BackdropFilter(
+                filter: ui.ImageFilter.blur(
+                  sigmaX: ui.lerpDouble(8, 0, _logoOpacity.value)!,
+                  sigmaY: ui.lerpDouble(8, 0, _logoOpacity.value)!,
+                ),
+                child: const SizedBox.expand(),
+              ),
+
+              Center(
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    SvgPicture.asset(
-                      'assets/svg/fullLogoWhite.svg',
-                      height: 230,
-                      width: 230,
+                    CustomPaint(
+                      foregroundPainter: _RingPainter(
+                        progress: _ringProgress.value,
+                      ),
+                      child: FadeTransition(
+                        opacity: _logoOpacity,
+                        child: Transform.scale(
+                          scale: _logoScale.value,
+                          child: SvgPicture.asset(
+                            'assets/svg/logoWhite.svg',
+                            height: 180,
+                            width: 180,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
-            );
-          },
-        ),
+            ],
+          );
+        },
       ),
     );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  final double progress;
+
+  _RingPainter({required this.progress});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final base = (size.shortestSide / 2);
+
+    final radius = base * (0.75 + progress * 0.9);
+
+    final stroke = ui.lerpDouble(4, 0.8, progress)!;
+
+    final alpha = (ui.lerpDouble(0.7, 0.0, progress)! * 255).toInt().clamp(
+      0,
+      255,
+    );
+
+    final paint =
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..color = Colors.white.withAlpha(alpha);
+
+    canvas.drawCircle(center, radius, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RingPainter oldDelegate) {
+    return oldDelegate.progress != progress;
   }
 }

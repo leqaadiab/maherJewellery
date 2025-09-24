@@ -1,9 +1,11 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:easy_localization/easy_localization.dart';
 import 'package:martfury/src/model/language.dart';
-import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/theme/app_colors.dart';
+import 'package:martfury/src/theme/app_fonts.dart';
+
+import '../../utils/app_network_image.dart';
 
 class LanguageSelectionModal extends StatefulWidget {
   final List<Language> languages;
@@ -211,7 +213,7 @@ class _LanguageSelectionModalState extends State<LanguageSelectionModal> {
       );
     } else {
       // Assume it's a URL
-      return Image.network(
+      return AppNetworkImage(
         flag,
         fit: BoxFit.cover,
         errorBuilder: (context, error, stackTrace) {
@@ -223,10 +225,6 @@ class _LanguageSelectionModalState extends State<LanguageSelectionModal> {
               color: AppColors.getSecondaryTextColor(context),
             ),
           );
-        },
-        loadingBuilder: (context, child, loadingProgress) {
-          if (loadingProgress == null) return child;
-          return Container(color: AppColors.getSkeletonColor(context));
         },
       );
     }

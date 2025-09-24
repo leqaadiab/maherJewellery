@@ -116,7 +116,7 @@ class _SplashScreenState extends State<SplashScreen>
                     center: const Alignment(0, -0.2),
                     radius: _bgRadius.value,
                     colors: [
-                      AppColors.primary.withOpacity(0.15),
+                      AppColors.primary.withValues(alpha: 0.15),
                       AppColors.primary,
                     ],
                   ),

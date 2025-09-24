@@ -1,26 +1,37 @@
-// lib/src/service/product_service.dart
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:martfury/core/app_config.dart';
 import 'package:martfury/src/model/product.dart';
 import 'package:martfury/src/service/base_service.dart';
-import 'package:martfury/src/service/token_service.dart';
 import 'package:martfury/src/service/user_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'cart_service.dart';
 import 'endpoints.dart';
 
 class ProductService extends BaseService {
-  final UserService _userService = UserService();
+  // ===== Config =====
+  static const bool kApiDebug = false; // فعّلها لو عايز لوجز
+  static const Duration _listTtl = Duration(seconds: 60);
+  static const Duration _detailTtl = Duration(minutes: 5);
+  static const Duration _ratingsTtl = Duration(minutes: 10);
+
+  // Recently viewed
   static const String _recentlyViewedKey = 'recently_viewed_products';
   static const int _maxRecentlyViewed = 20;
 
-  // ===== Debug helpers =====
-  static const bool kApiDebug = true;
+  final UserService _userService = UserService();
 
-  String prettyJson(Object? o) {
+  // ===== In-memory caches =====
+  final Map<String, _CacheEntry<Map<String, dynamic>>> _listCache = {};
+  final Map<int, _CacheEntry<Map<String, dynamic>>> _detailCache = {};
+  final Map<int, _CacheEntry<Map<String, num>>> _ratingCache = {};
+
+  // لمنع تكرار نفس الطلب بالتوازي
+  final Map<String, Future> _inflight = {};
+
+  // ===== Debug helpers =====
+  String _prettyJson(Object? o) {
     try {
       return const JsonEncoder.withIndent('  ').convert(o);
     } catch (_) {
@@ -28,93 +39,55 @@ class ProductService extends BaseService {
     }
   }
 
-  String shortJson(Object? o, {int max = 320}) {
-    final s = prettyJson(o);
-    return s.length > max ? s.substring(0, max) + '…' : s;
-  }
-
-  Map<String, dynamic> _mapCommentToReviewJson(
-    Map<String, dynamic> item, {
-    String? fallbackUserName,
-  }) {
-    final dynamic uRaw = item['userId'] ?? item['user'] ?? item['user_id'];
-    final Map<String, dynamic>? user =
-        (uRaw is Map) ? Map<String, dynamic>.from(uRaw) : null;
-
-    String _s(dynamic v) => v?.toString() ?? '';
-
-    String _pickUserName() {
-      if (user != null) {
-        final direct = _s(
-          user['fullName'] ??
-              user['full_name'] ??
-              user['userName'] ??
-              user['username'] ??
-              user['name'],
-        );
-        if (direct.isNotEmpty) return direct;
-
-        final first = _s(user['firstName'] ?? user['first_name']);
-        final last = _s(user['lastName'] ?? user['last_name']);
-        final both = ('$first $last').trim();
-        if (both.isNotEmpty) return both;
-      }
-
-      final root = _s(item['userName'] ?? item['username'] ?? item['name']);
-      if (root.isNotEmpty) return root;
-
-      if (fallbackUserName != null && fallbackUserName.trim().isNotEmpty) {
-        return fallbackUserName.trim();
-      }
-
-      return '';
-    }
-
-    final dynamic created =
-        item['createdAt'] ?? item['created_at'] ?? item['updatedAt'];
-    final int star = () {
-      final v = item['rating'] ?? item['star'];
-      if (v is num) return v.toInt();
-      return int.tryParse(_s(v)) ?? 0;
-    }();
-
-    List<Map<String, dynamic>> _normalizeImages(dynamic imgs) {
-      if (imgs is List) {
-        return imgs
-            .whereType<Map>()
-            .map(
-              (m) => {
-                'thumbnail': _s(m['thumbnail'] ?? m['thumb'] ?? m['small']),
-                'full_url': _s(m['full_url'] ?? m['url'] ?? m['origin']),
-              },
-            )
-            .toList();
-      }
-      return const [];
-    }
-
-    return {
-      'id': item['id'],
-      'star': star,
-      'comment': _s(item['comment'] ?? item['content'] ?? item['text']),
-      'created_at': _toIsoUtc(created),
-      'created_at_tz': _toIsoLocal(created),
-      'ordered_at': null,
-      'ordered_at_tz': null,
-      'user_name': _pickUserName(),
-      'user_avatar': _s(user?['avatar'] ?? user?['photo'] ?? user?['image']),
-      'images': _normalizeImages(item['images']),
-    };
+  void _log(String tag, dynamic msg) {
+    if (!kApiDebug) return;
+    debugPrint('[$tag] $msg');
   }
 
   // -------------------- Utils --------------------
-  String _toAbsolute(String? pathOrUrl) {
+  String _absUrl(String? pathOrUrl) {
     if (pathOrUrl == null || pathOrUrl.isEmpty) return '';
     final lo = pathOrUrl.toLowerCase();
     if (lo.startsWith('http://') || lo.startsWith('https://')) return pathOrUrl;
     final cleaned =
         pathOrUrl.startsWith('/') ? pathOrUrl.substring(1) : pathOrUrl;
     return '${AppConfig.imagesBaseUrl}/$cleaned';
+  }
+
+  List<String> _normalizeImages(dynamic imagesField, {String? fallbackImage}) {
+    final List<String> out = [];
+    try {
+      if (imagesField is String && imagesField.isNotEmpty) {
+        // ممكن تكون JSON string
+        final decoded = jsonDecode(imagesField);
+        if (decoded is List) {
+          out.addAll(decoded.map((e) => _absUrl(e.toString())));
+        } else {
+          // نص عادي: اعتبره صورة واحدة
+          out.add(_absUrl(imagesField));
+        }
+      } else if (imagesField is List) {
+        out.addAll(imagesField.map((e) => _absUrl(e.toString())));
+      }
+    } catch (_) {
+      // مش JSON: اعتبره مسار واحد
+      out.add(_absUrl(imagesField?.toString()));
+    }
+    if (out.isEmpty && (fallbackImage?.isNotEmpty ?? false)) {
+      out.add(_absUrl(fallbackImage));
+    }
+    // نظّف فاضي
+    return out.where((e) => (e).isNotEmpty).toList();
+  }
+
+  double _toDouble(dynamic v) {
+    if (v is num) return v.toDouble();
+    return double.tryParse(v?.toString() ?? '') ?? 0.0;
+  }
+
+  int _toInt(dynamic v) {
+    if (v is num) return v.toInt();
+    return int.tryParse(v?.toString() ?? '') ?? 0;
   }
 
   String _toIsoUtc(dynamic v) {
@@ -139,81 +112,51 @@ class ProductService extends BaseService {
     }
   }
 
-  static final Map<int, Map<String, num>> _ratingCache = {};
-
-  Future<Map<String, num>?> getRatingForProductCached(int id) async {
-    if (_ratingCache.containsKey(id)) return _ratingCache[id];
-
-    final resp = await getProductReviewsByProductId(id);
-    final List reviews = (resp['reviews'] is List) ? resp['reviews'] : const [];
-
-    if (reviews.isEmpty) {
-      _ratingCache[id] = const {'avg': 0.0, 'count': 0};
-      return _ratingCache[id];
+  // ===== Cache helpers =====
+  T? _cacheGet<T>(Map<dynamic, _CacheEntry<T>> map, dynamic key) {
+    final entry = map[key];
+    if (entry == null) return null;
+    if (entry.isExpired) {
+      map.remove(key);
+      return null;
     }
-
-    double total = 0;
-    for (final r in reviews) {
-      if (r is Map<String, dynamic>) {
-        final v = r['rating'] ?? r['star'] ?? 0;
-        total += (v is num) ? v.toDouble() : (double.tryParse('$v') ?? 0.0);
-      }
-    }
-    final avg = total / reviews.length;
-    _ratingCache[id] = {'avg': avg, 'count': reviews.length};
-    return _ratingCache[id];
+    return entry.data;
   }
 
-  void upsertRatingInCache(int productId, double avg, int count) {
-    _ratingCache[productId] = {'avg': avg, 'count': count};
+  void _cacheSet<T>(
+    Map<dynamic, _CacheEntry<T>> map,
+    dynamic key,
+    T data,
+    Duration ttl,
+  ) {
+    map[key] = _CacheEntry<T>(data, DateTime.now().add(ttl));
   }
 
-  List<String> _normalizeImages(dynamic imagesField, {String? fallbackImage}) {
-    final List<String> out = [];
-    try {
-      if (imagesField is String && imagesField.isNotEmpty) {
-        final decoded = jsonDecode(imagesField);
-        if (decoded is List) {
-          out.addAll(decoded.map((e) => _toAbsolute(e.toString())));
-        }
-      } else if (imagesField is List) {
-        out.addAll(imagesField.map((e) => _toAbsolute(e.toString())));
-      }
-    } catch (_) {}
-    if (out.isEmpty && (fallbackImage?.isNotEmpty ?? false)) {
-      out.add(_toAbsolute(fallbackImage));
-    }
-    return out;
+  // ====== Public cache controls (اختياري) ======
+  void clearAllCaches() {
+    _listCache.clear();
+    _detailCache.clear();
+    _ratingCache.clear();
   }
 
-  Map<String, dynamic> _mapMaherItemToProductJson(Map<String, dynamic> item) {
-    double _toDouble(dynamic v) {
-      if (v is num) return v.toDouble();
-      return double.tryParse(v?.toString() ?? '') ?? 0.0;
-    }
+  Map<String, dynamic> _mapBackendItemToProductJson(Map<String, dynamic> item) {
+    // صور
+    final String mainImage = _absUrl(item['image']?.toString());
+    final List<String> images = _normalizeImages(
+      item['images'],
+      fallbackImage: mainImage,
+    );
 
-    int _toInt(dynamic v) {
-      if (v is num) return v.toInt();
-      return int.tryParse(v?.toString() ?? '') ?? 0;
-    }
-
-    final String mainImage = _toAbsolute(item['image']?.toString());
-    final images = _normalizeImages(item['images'], fallbackImage: mainImage);
-
-    final double price =
-        (item['price'] is num)
-            ? (item['price'] as num).toDouble()
-            : (double.tryParse(item['price']?.toString() ?? '') ?? 0.0);
-
-    final int quantity =
-        (item['quantity'] is num)
-            ? (item['quantity'] as num).toInt()
-            : int.tryParse(item['quantity']?.toString() ?? '') ?? 0;
-
+    final double price = _toDouble(item['price']);
+    final int quantity = _toInt(item['quantity']);
     final bool isOutOfStock = quantity <= 0;
 
     final String slug =
-        (item['slug']?.toString() ?? item['id']?.toString() ?? '');
+        (item['slug']?.toString() ?? item['id']?.toString() ?? '').trim();
+    final String finalSlug =
+        slug.isNotEmpty
+            ? slug
+            : (item['barcode']?.toString() ?? item['id']?.toString() ?? '');
 
     final double reviewsAvg = _toDouble(
       item['reviews_avg'] ??
@@ -230,22 +173,33 @@ class ProductService extends BaseService {
           item['reviews'],
     );
 
+    //
+    final String nameAr = (item['name'] ?? '').toString();
+    final String nameEn =
+        (item['nameEn'] ?? item['nameEN'] ?? item['name_en'] ?? '').toString();
+    final String descAr = (item['description'] ?? '').toString();
+    final String descEn =
+        (item['descriptionEn'] ??
+                item['descriptionEN'] ??
+                item['description_en'] ??
+                '')
+            .toString();
+
     return {
       'id': item['id'],
-      'slug':
-          slug.isNotEmpty
-              ? slug
-              : (item['barcode']?.toString() ?? item['id']?.toString() ?? ''),
-      'name': item['name'] ?? item['nameEn'] ?? '',
+      'slug': finalSlug,
+      'name': nameAr.isNotEmpty ? nameAr : nameEn,
+      'nameEn': nameEn,
       'sku': item['barcode']?.toString() ?? '',
-      'description': item['description'] ?? item['descriptionEn'] ?? '',
+      'description': descAr,
+      'descriptionEn': descEn,
       'content': '',
       'quantity': quantity,
       'is_out_of_stock': isOutOfStock,
       'stock_status_label': isOutOfStock ? 'Out of stock' : 'In stock',
       'stock_status_html': isOutOfStock ? 'Out of stock' : 'In stock',
       'price': price,
-      'price_formatted': price.toStringAsFixed(2),
+      'price_formatted': price > 0 ? price.toStringAsFixed(2) : '',
       'original_price': null,
       'original_price_formatted': '',
       'reviews_avg': reviewsAvg,
@@ -266,7 +220,6 @@ class ProductService extends BaseService {
     };
   }
 
-  // -------------------- Recently viewed --------------------
   static Future<void> addToRecentlyViewed(Map<String, dynamic> product) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -307,21 +260,77 @@ class ProductService extends BaseService {
   }
 
   // -------------------- Listing/Search --------------------
-  Future<Map<String, dynamic>> searchDashboardProducts({
-    Map<String, dynamic>? filter,
-    String?
-    order, // 'default_sorting' | 'price_asc' | 'price_desc' | 'date_desc' | 'date_asc'
-    int page = 1,
-    int limit = 10,
-  }) async {
-    final endpoint = '${ApiPaths.productsSearch}?limit=$limit&page=$page';
+  Map<String, dynamic> _sanitizeFilter(Map<String, dynamic>? filter) {
+    if (filter == null || filter.isEmpty) return <String, dynamic>{};
+    final m = Map<String, dynamic>.from(filter);
 
-    // -------- helpers --------
-    int? _toInt(dynamic v) => v is int ? v : int.tryParse('$v');
-    double? _toDouble(dynamic v) =>
+    int? asInt(dynamic v) => v is int ? v : int.tryParse('$v');
+    double? asDouble(dynamic v) =>
         v is num ? v.toDouble() : double.tryParse('$v');
 
-    // map order -> (sortCol, sortType)
+    // unify keys
+    if (m.containsKey('colorId') && m['colorId'] != null) {
+      m['colorsId'] = m['colorId'];
+      m.remove('colorId');
+    }
+    if (m.containsKey('stoneId') && m['stoneId'] != null) {
+      m['stones'] = m['stoneId'];
+      m.remove('stoneId');
+    }
+
+    // remove nulls/empty lists
+    m.removeWhere((k, v) => v == null || (v is List && v.isEmpty));
+
+    // brands/categories lists -> ints
+    for (final key in ['brands', 'categories']) {
+      if (m[key] is List) {
+        m[key] =
+            (m[key] as List).map((e) => asInt(e)).whereType<int>().toList();
+      }
+    }
+
+    // colorsId / stones -> single int (هذا هو التصحيح المهم)
+    if (m['colorsId'] != null && m['colorsId'] is List) {
+      final list = m['colorsId'] as List;
+      if (list.isNotEmpty) {
+        final v = asInt(list.first);
+        if (v != null) m['colorsId'] = v;
+      } else {
+        m.remove('colorsId');
+      }
+    }
+
+    if (m['stones'] != null && m['stones'] is List) {
+      final list = m['stones'] as List;
+      if (list.isNotEmpty) {
+        final v = asInt(list.first);
+        if (v != null) m['stones'] = v;
+      } else {
+        m.remove('stones');
+      }
+    }
+
+    // price range: send both snake/camel
+    final min = asDouble(m['min_price'] ?? m['minPrice']);
+    final max = asDouble(m['max_price'] ?? m['maxPrice']);
+    m.remove('min_price');
+    m.remove('minPrice');
+    m.remove('max_price');
+    m.remove('maxPrice');
+    if (min != null) {
+      m['min_price'] = min;
+      m['minPrice'] = min;
+    }
+    if (max != null) {
+      m['max_price'] = max;
+      m['maxPrice'] = max;
+    }
+
+    return m;
+  }
+
+  /// بيلد باراميترات السورت المتوافقة مع مختلف الـ endpoints
+  Map<String, String> _sortParams(String? order) {
     String? sortCol;
     String? sortType;
     switch (order) {
@@ -342,151 +351,101 @@ class ProductService extends BaseService {
         sortType = 'ASC';
         break;
       default:
+        // default_sorting أو null
         sortCol = null;
         sortType = null;
     }
+    return {
+      if (sortCol != null) 'sortCol': sortCol,
+      if (sortType != null) 'sortType': sortType,
+      if (order != null) 'sort': order,
+      if (order != null) 'sort-by': order,
+    };
+  }
 
-    Map<String, dynamic> _sanitize(Map<String, dynamic> src) {
-      final m = Map<String, dynamic>.from(src);
+  String _listCacheKey({
+    required String endpoint,
+    required Map<String, dynamic> body,
+    required int page,
+    required int limit,
+  }) {
+    final map = {'ep': endpoint, 'page': page, 'limit': limit, 'b': body};
+    return jsonEncode(map);
+  }
 
-      // ========== Normalize keys ==========
-      // colors
-      if (m.containsKey('colorId') && m['colorId'] != null) {
-        m['colorsId'] = m['colorId'];
-        m.remove('colorId');
-      }
-      // stones
-      if (m.containsKey('stoneId') && m['stoneId'] != null) {
-        m['stones'] = m['stoneId'];
-        m.remove('stoneId');
-      }
+  /// البحث العام (Dashboard Search) — يرجّع List<Product>
+  Future<Map<String, dynamic>> searchDashboardProducts({
+    Map<String, dynamic>? filter,
+    String?
+    order, // 'default_sorting' | 'price_asc' | 'price_desc' | 'date_desc' | 'date_asc'
+    int page = 1,
+    int limit = 12,
+  }) async {
+    final endpoint = '${ApiPaths.productsSearch}?limit=$limit&page=$page';
+    final body = <String, dynamic>{
+      ..._sanitizeFilter(filter),
+      'available': true,
+      ..._sortParams(order == 'default_sorting' ? null : order),
+      // لو السيرفر ما يقبلش sortCol/sortType هيُتجاهلوا ببساطة
+    };
 
-      // remove nulls & empty lists
-      m.removeWhere((k, v) => v == null || (v is List && v.isEmpty));
+    final cacheKey = _listCacheKey(
+      endpoint: endpoint,
+      body: body,
+      page: page,
+      limit: limit,
+    );
+    final cached = _cacheGet(_listCache, cacheKey);
+    if (cached != null) return cached;
 
-      // ensure ids lists are ints
-      for (final key in ['brands', 'categories']) {
-        if (m[key] is List) {
-          m[key] =
-              (m[key] as List)
-                  .map((e) => (e is int) ? e : int.tryParse('$e'))
-                  .whereType<int>()
-                  .toList();
-        }
-      }
-
-      // colorsId / stones can be single int or list – normalize single value to int
-      if (m['colorsId'] != null && m['colorsId'] is! List) {
-        final v = _toInt(m['colorsId']);
-        if (v != null) m['colorsId'] = v;
-      }
-      if (m['stones'] != null && m['stones'] is! List) {
-        final v = _toInt(m['stones']);
-        if (v != null) m['stones'] = v;
-      }
-
-      // price range – send both snakeCase & camelCase like category endpoint
-      final min = _toDouble(m['min_price'] ?? m['minPrice']);
-      final max = _toDouble(m['max_price'] ?? m['maxPrice']);
-      m.remove('min_price');
-      m.remove('minPrice');
-      m.remove('max_price');
-      m.remove('maxPrice');
-      if (min != null) {
-        m['min_price'] = min;
-        m['minPrice'] = min;
-      }
-      if (max != null) {
-        m['max_price'] = max;
-        m['maxPrice'] = max;
-      }
-
-      return m;
+    // de-duplicate in-flight
+    if (_inflight.containsKey(cacheKey)) {
+      final res = await _inflight[cacheKey] as Map<String, dynamic>;
+      return res;
     }
 
-    Map<String, dynamic> _buildBody({bool withSort = true}) {
-      final body = <String, dynamic>{};
-
-      if (filter != null && filter.isNotEmpty) {
-        body.addAll(_sanitize(filter));
-      }
-
-      // بعض البيئات بتحب وجود available=true
-      body['available'] = true;
-
-      // أحيانًا الـ API يقبل هذه المفاتيح للفلاتر أيضًا
-      if (body.containsKey('stones')) {
-        // أرسل نسخة stonesId كمان احتياطيًا
-        body['stonesId'] = body['stones'];
-      }
-
-      if (withSort && sortCol != null && sortType != null) {
-        // نفس أسلوب التصنيفات
-        body['sortCol'] = sortCol;
-        body['sortType'] = sortType;
-        // ونسخ توافقية لو الخلفية تقرأها
-        body['sort'] = order;
-        body['sort-by'] = order;
-      } else if (withSort && order != null && order != 'default_sorting') {
-        // fallback بسيط
-        body['sort'] = order;
-        body['sort-by'] = order;
-      }
-
-      return body;
-    }
-
-    // -------- try request with graceful fallbacks --------
-    Future<Map<String, dynamic>> _doPost(Map<String, dynamic> body) async {
-      final raw = await post(endpoint, body);
-
-      final data = (raw['data'] ?? {}) as Map<String, dynamic>;
-      final items = List<Map<String, dynamic>>.from(data['items'] ?? []);
-      final meta = Map<String, dynamic>.from(data['meta'] ?? {});
-
-      final List<Product> products =
-          items
-              .map((e) => Product.fromJson(_mapMaherItemToProductJson(e)))
-              .toList();
-
-      final int total = (meta['totalItems'] ?? products.length) as int;
-      final int perPage = (meta['itemsPerPage'] ?? limit) as int;
-      final int current = (meta['currentPage'] ?? page) as int;
-      final int lastPage =
-          (meta['totalPages'] ?? (total / perPage).ceil()) as int;
-
-      return {
-        'data': products,
-        'meta': {
-          'total': total,
-          'last_page': lastPage,
-          'current_page': current,
-          'per_page': perPage,
-        },
-        'links': {},
-      };
-    }
-
-    // 1) المحاولة الأساسية (فرز + price duplicates + stones/colors)
-    try {
-      return await _doPost(_buildBody(withSort: true));
-    } catch (_) {
-      // 2) جرّب بدون مفاتيح sortCol/sortType (بعض البيئات لا تقبلها في هذا الإندبوينت)
+    Future<Map<String, dynamic>> _exec() async {
       try {
-        final b = _buildBody(withSort: false);
-        if (order != null && order != 'default_sorting') {
-          b['sort'] = order;
-          b['sort-by'] = order;
-        }
-        return await _doPost(b);
-      } catch (_) {
-        // 3) جرّب بدون الفرز نهائيًا (لو هو سبب 500)
-        final b = _buildBody(withSort: false);
-        b.remove('sort');
-        b.remove('sort-by');
-        return await _doPost(b);
+        _log('SEARCH', 'POST $endpoint\n${_prettyJson(body)}');
+        final raw = await post(endpoint, body);
+
+        final data = (raw['data'] ?? {}) as Map<String, dynamic>;
+        final items = List<Map<String, dynamic>>.from(
+          data['items'] ?? const [],
+        );
+        final meta = Map<String, dynamic>.from(data['meta'] ?? {});
+
+        final List<Product> products =
+            items
+                .map((e) => Product.fromJson(_mapBackendItemToProductJson(e)))
+                .toList();
+
+        final int total = (meta['totalItems'] ?? products.length) as int;
+        final int perPage = (meta['itemsPerPage'] ?? limit) as int;
+        final int current = (meta['currentPage'] ?? page) as int;
+        final int lastPage =
+            (meta['totalPages'] ?? (total / perPage).ceil()) as int;
+
+        final result = {
+          'data': products,
+          'meta': {
+            'total': total,
+            'last_page': lastPage,
+            'current_page': current,
+            'per_page': perPage,
+          },
+          'links': {},
+        };
+        _cacheSet(_listCache, cacheKey, result, _listTtl);
+        return result;
+      } finally {
+        _inflight.remove(cacheKey);
       }
     }
+
+    final fut = _exec();
+    _inflight[cacheKey] = fut;
+    return fut;
   }
 
   Future<Map<String, dynamic>> getAllProducts({
@@ -497,6 +456,219 @@ class ProductService extends BaseService {
     return searchDashboardProducts(filter: filter, order: order, page: page);
   }
 
+  /// فلترة محلية لما الـ API ما يدعمش كل الفلاتر (لون/حجر/سعر) — يرجّع List<Product>
+  Future<Map<String, dynamic>> searchDashboardProductsClientFiltered({
+    required int page,
+    required int perPage,
+    required Map<String, dynamic> safeFilter,
+    int? colorId,
+    int? stoneId,
+    double? minPrice,
+    double? maxPrice,
+    String? sortCol, // 'price' | 'createdAt'
+    String? sortType, // 'ASC' | 'DESC'
+  }) async {
+    // هات خام مرّة واحدة فقط
+    const endpoint = '${ApiPaths.productsSearch}?limit=200&page=1';
+    final body = <String, dynamic>{
+      ..._sanitizeFilter(safeFilter),
+      'available': true,
+    };
+
+    final cacheKey = _listCacheKey(
+      endpoint: endpoint,
+      body: body,
+      page: 1,
+      limit: 200,
+    );
+    Map<String, dynamic>? rawCached = _cacheGet(_listCache, cacheKey);
+
+    if (rawCached == null) {
+      _log('SEARCH_LOCAL', 'POST $endpoint\n${_prettyJson(body)}');
+      final rawResp = await post(endpoint, body);
+      rawCached = Map<String, dynamic>.from(rawResp);
+      _cacheSet(_listCache, cacheKey, rawCached, _listTtl);
+    }
+
+    final data = (rawCached['data'] ?? {}) as Map<String, dynamic>;
+    final items = List<Map<String, dynamic>>.from(data['items'] ?? const []);
+
+    bool _byColor(Map<String, dynamic> m) {
+      if (colorId == null) return true;
+      final colorsId = m['colorsId'];
+      if (colorsId is Map<String, dynamic>) {
+        final id = colorsId['id'];
+        if (id is num) return id.toInt() == colorId;
+        return int.tryParse('$id') == colorId;
+      }
+      return true; // لو مش راجعة قيمة، ما نستبعدوش
+    }
+
+    bool _byStone(Map<String, dynamic> m) {
+      if (stoneId == null) return true;
+      final st = m['stones'];
+      if (st is List) {
+        for (final s in st) {
+          if (s is Map<String, dynamic>) {
+            final id = s['id'];
+            if (id is num && id.toInt() == stoneId) return true;
+            if (int.tryParse('$id') == stoneId) return true;
+          }
+        }
+        return false;
+      }
+      return true; // لو مفيش stones نعدّيه
+    }
+
+    bool _byPrice(Map<String, dynamic> m) {
+      final p = _toDouble(m['price']);
+      if (minPrice != null && p < minPrice) return false;
+      if (maxPrice != null && p > maxPrice) return false;
+      return true;
+    }
+
+    List<Map<String, dynamic>> filtered =
+        items.where((m) => _byColor(m) && _byStone(m) && _byPrice(m)).toList();
+
+    // sorting محلي
+    int _cmpNum(num a, num b) => a.compareTo(b);
+    int _cmpDate(DateTime a, DateTime b) => a.compareTo(b);
+
+    int _priceCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
+      final pa = _toDouble(a['price']);
+      final pb = _toDouble(b['price']);
+      return _cmpNum(pa, pb);
+    }
+
+    int _dateCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
+      DateTime parse(dynamic v) {
+        try {
+          return DateTime.parse(v?.toString() ?? '').toUtc();
+        } catch (_) {
+          return DateTime.fromMillisecondsSinceEpoch(0).toUtc();
+        }
+      }
+
+      return _cmpDate(parse(a['createdAt']), parse(b['createdAt']));
+    }
+
+    if (sortCol != null && sortType != null) {
+      final asc = sortType.toUpperCase() == 'ASC';
+      if (sortCol == 'price') {
+        filtered.sort((a, b) => asc ? _priceCmp(a, b) : _priceCmp(b, a));
+      } else if (sortCol == 'createdAt') {
+        filtered.sort((a, b) => asc ? _dateCmp(a, b) : _dateCmp(b, a));
+      }
+    }
+
+    final allProducts =
+        filtered
+            .map<Map<String, dynamic>>(_mapBackendItemToProductJson)
+            .map<Product>(Product.fromJson)
+            .toList();
+
+    final total = allProducts.length;
+    final start = (page - 1) * perPage;
+    final end = (start + perPage).clamp(0, total);
+    final slice = (start < end) ? allProducts.sublist(start, end) : <Product>[];
+
+    return {
+      'data': slice,
+      'meta': {
+        'total': total,
+        'last_page': (total / perPage).ceil().clamp(1, 9999),
+        'current_page': page,
+        'per_page': perPage,
+      },
+    };
+  }
+
+  /// المنتجات حسب slug تصنيف — يرجّع List<Product>
+  Future<Map<String, dynamic>> getProductsByCategorySlug({
+    required String slug,
+    String? parentSlug,
+    int page = 1,
+    int limit = 12,
+    String? order,
+    int? colorId,
+    int? stoneId,
+    double? minPrice,
+    double? maxPrice,
+    String? sortCol, // price / createdAt
+    String? sortType, // ASC / DESC
+  }) async {
+    Future<Map<String, dynamic>> _hit({required bool withSort}) async {
+      final qs = StringBuffer(
+        '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(slug)}',
+      );
+
+      if (withSort &&
+          sortCol != null &&
+          sortType != null &&
+          sortCol.isNotEmpty &&
+          sortType.isNotEmpty) {
+        qs.write('&sortCol=$sortCol&sortType=$sortType');
+      } else if (withSort && order != null) {
+        final sp = _sortParams(order == 'default_sorting' ? null : order);
+        if (sp['sortCol'] != null && sp['sortType'] != null) {
+          qs.write('&sortCol=${sp['sortCol']}&sortType=${sp['sortType']}');
+        }
+      }
+
+      final Map<String, dynamic> payload = {
+        'available': true,
+        if (colorId != null) 'colorsId': colorId,
+        if (stoneId != null) 'stones': stoneId,
+        if (minPrice != null) ...{'min_price': minPrice, 'minPrice': minPrice},
+        if (maxPrice != null) ...{'max_price': maxPrice, 'maxPrice': maxPrice},
+      };
+
+      final endpoint = qs.toString();
+      final cacheKey = _listCacheKey(
+        endpoint: endpoint,
+        body: payload,
+        page: page,
+        limit: limit,
+      );
+      final cached = _cacheGet(_listCache, cacheKey);
+      if (cached != null) return cached;
+
+      _log('CAT_SLUG', 'POST $endpoint\n${_prettyJson(payload)}');
+      final res = await post(endpoint, payload);
+
+      final data = (res['data'] as Map?) ?? const {};
+      final list = (data['list'] as Map?) ?? const {};
+      final items = (list['items'] as List?) ?? const [];
+      final meta = (list['meta'] as Map?) ?? const {};
+
+      final products =
+          items
+              .whereType<Map<String, dynamic>>()
+              .map((m) => Product.fromJson(_mapBackendItemToProductJson(m)))
+              .toList();
+
+      final result = {
+        'data': products,
+        'meta': {
+          'totalItems': meta['totalItems'] ?? products.length,
+          'itemsPerPage': meta['itemsPerPage'] ?? limit,
+          'totalPages': meta['totalPages'] ?? 1,
+          'currentPage': meta['currentPage'] ?? page,
+        },
+      };
+
+      _cacheSet(_listCache, cacheKey, result, _listTtl);
+      return result;
+    }
+
+    // بفرست سورت، لو فشل جرّب من غير سورت
+    try {
+      return await _hit(withSort: true);
+    } catch (_) {
+      return _hit(withSort: false);
+    }
+  }
+
   // -------------------- Product Detail --------------------
   Future<Map<String, dynamic>> getProductDetail(String slugOrId) async {
     final int? id = int.tryParse(slugOrId);
@@ -504,7 +676,12 @@ class ProductService extends BaseService {
       throw Exception('Invalid product id: $slugOrId');
     }
 
-    final raw = await get(ApiPaths.productById(id)); // /api/products/:id
+    final cached = _cacheGet(_detailCache, id);
+    if (cached != null) return cached;
+
+    final endpoint = ApiPaths.productById(id);
+    _log('DETAIL', 'GET $endpoint');
+    final raw = await get(endpoint);
 
     final Map<String, dynamic> item;
     if (raw is Map && raw['data'] is Map<String, dynamic>) {
@@ -515,46 +692,59 @@ class ProductService extends BaseService {
       throw Exception('Unexpected product detail response');
     }
 
-    final mapped = _mapMaherItemToProductJson(item);
+    final mapped = _mapBackendItemToProductJson(item);
     final categories =
         (item['categories'] ?? item['categores']) as List? ?? const [];
 
-    return {
+    final result = {
       'data': {
         ...mapped,
+        // احتياطي للوصف المختصر
         'short_description': item['descriptionEn'] ?? item['description'] ?? '',
         'categories': categories,
       },
       'attribute_sets': [],
       'selected_attributes': [],
     };
+
+    _cacheSet(_detailCache, id, result, _detailTtl);
+    return result;
   }
 
   Future<Map<String, dynamic>> getProductDetailById(String id) async {
-    final res = await get('/api/products/$id');
+    final int? pid = int.tryParse(id);
+    if (pid != null) {
+      final cached = _cacheGet(_detailCache, pid);
+      if (cached != null) return cached;
+    }
+
+    final endpoint = '/api/products/$id';
+    _log('DETAIL_BY_ID', 'GET $endpoint');
+    final res = await get(endpoint);
     final data = Map<String, dynamic>.from(res['data'] ?? {});
+
     final images = _normalizeImages(
       data['images'],
       fallbackImage: data['image'],
     );
-
-    final qty = data['quantity'] ?? 0;
+    final qty = _toInt(data['quantity']);
     final out = (qty == 0) || (data['availableOnWebsite'] == false);
 
-    return {
+    final result = {
       'data': {
         'id': data['id'],
         'name': data['name'] ?? '',
+        'nameEn': data['nameEn'] ?? data['nameEN'] ?? data['name_en'] ?? '',
         'slug': (data['barcode'] ?? data['id']).toString(),
-        'price': double.tryParse('${data['price']}') ?? 0.0,
+        'price': _toDouble(data['price']),
         'price_formatted': data['price']?.toString() ?? '',
         'original_price':
-            (data['newPrice'] == null)
-                ? null
-                : double.tryParse('${data['newPrice']}'),
+            (data['newPrice'] == null) ? null : _toDouble(data['newPrice']),
         'original_price_formatted': data['newPrice']?.toString() ?? '',
         'quantity': qty,
         'short_description': data['descriptionEn'] ?? data['description'] ?? '',
+        'description': data['description'] ?? '',
+        'descriptionEn': data['descriptionEn'] ?? '',
         'image_with_sizes': {'origin': images},
         'image': images.isNotEmpty ? images.first : null,
         'reviews_avg': 0.0,
@@ -572,6 +762,11 @@ class ProductService extends BaseService {
       'attribute_sets': [],
       'selected_attributes': [],
     };
+
+    if (pid != null) {
+      _cacheSet(_detailCache, pid, result, _detailTtl);
+    }
+    return result;
   }
 
   // -------------------- Variations/Related --------------------
@@ -615,11 +810,45 @@ class ProductService extends BaseService {
       }
       return items
           .whereType<Map<String, dynamic>>()
-          .map<Map<String, dynamic>>((e) => _mapMaherItemToProductJson(e))
+          .map(_mapBackendItemToProductJson)
           .toList();
     } catch (_) {
       return [];
     }
+  }
+
+  // -------------------- Reviews --------------------
+  Future<Map<String, num>?> getRatingForProductCached(int id) async {
+    final cached = _cacheGet(_ratingCache, id);
+    if (cached != null) return cached;
+
+    final resp = await getProductReviewsByProductId(id);
+    final List reviews = (resp['reviews'] is List) ? resp['reviews'] : const [];
+
+    if (reviews.isEmpty) {
+      const zero = {'avg': 0.0, 'count': 0};
+      _cacheSet(_ratingCache, id, zero, _ratingsTtl);
+      return zero;
+    }
+
+    double total = 0;
+    for (final r in reviews) {
+      if (r is Map<String, dynamic>) {
+        final v = r['rating'] ?? r['star'] ?? 0;
+        total += (v is num) ? v.toDouble() : (double.tryParse('$v') ?? 0.0);
+      }
+    }
+    final avg = total / reviews.length;
+    final map = {'avg': avg, 'count': reviews.length};
+    _cacheSet(_ratingCache, id, map, _ratingsTtl);
+    return map;
+  }
+
+  void upsertRatingInCache(int productId, double avg, int count) {
+    _cacheSet(_ratingCache, productId, {
+      'avg': avg,
+      'count': count,
+    }, _ratingsTtl);
   }
 
   Future<Map<String, dynamic>> getProductReviewsByProductId(
@@ -627,13 +856,11 @@ class ProductService extends BaseService {
   ) async {
     try {
       final endpoint = ApiPaths.productComments(productId);
-      debugPrint('Calling reviews endpoint: $endpoint');
+      _log('REVIEWS', 'GET $endpoint');
 
       final res = await get(endpoint);
-      debugPrint('Raw reviews response: ${res.toString()}');
 
       List<dynamic> reviewsList = [];
-
       if (res is List) {
         reviewsList = res;
       } else if (res is Map<String, dynamic>) {
@@ -644,58 +871,14 @@ class ProductService extends BaseService {
         }
       }
 
-      final currentUserInfo = await _userService.getCurrentUserInfo();
-      final currentUserName = currentUserInfo['fullName']?.toString() ?? '';
-
-      final List<Map<String, dynamic>> normalizedReviews = [];
-
-      for (final review in reviewsList) {
-        if (review is! Map<String, dynamic>) continue;
-
-        final Map<String, dynamic> reviewData = Map<String, dynamic>.from(
-          review,
-        );
-
-        if (reviewData['userId'] == null && currentUserName.isNotEmpty) {
-          reviewData['_user_name_fallback'] = currentUserName;
-          debugPrint('Added fallback user name: $currentUserName');
-        }
-
-        normalizedReviews.add(reviewData);
-      }
-
+      // Normalize minimally (نكتفي بالإرجاع الخام لتعظيم الأداء)
       return {
-        'reviews': normalizedReviews,
-        'has_reviewed': normalizedReviews.isNotEmpty,
+        'reviews': reviewsList.whereType<Map<String, dynamic>>().toList(),
+        'has_reviewed': reviewsList.isNotEmpty,
       };
     } catch (e) {
       debugPrint('Error fetching reviews: $e');
       return {'reviews': [], 'has_reviewed': false};
-    }
-  }
-
-  Future<String> _getCurrentUserNameFromCart() async {
-    try {
-      final cartService = CartService();
-      final cartSummary = await cartService.getMyCartSummary();
-
-      if (cartSummary != null) {
-        final usersId = cartSummary['usersId'];
-        if (usersId is Map<String, dynamic>) {
-          final userName = (usersId['fullName'] ?? '').toString().trim();
-          if (userName.isNotEmpty) {
-            debugPrint('Found user name in cart: $userName');
-            return userName;
-          }
-        }
-      }
-
-      final tokenUserName = await TokenService.getUserFullName();
-      return tokenUserName ?? '';
-    } catch (e) {
-      debugPrint('Error getting user name from cart: $e');
-      final tokenUserName = await TokenService.getUserFullName();
-      return tokenUserName ?? '';
     }
   }
 
@@ -734,6 +917,9 @@ class ProductService extends BaseService {
         'images': [],
       };
 
+      // حدّث الكاش اختياريًا
+      upsertRatingInCache(productId, rating.toDouble(), 1);
+
       return {
         'raw': res,
         'normalized': normalizedReview,
@@ -766,284 +952,17 @@ class ProductService extends BaseService {
     }
   }
 
-  Future<Map<String, dynamic>> _getUserInfoForReview(int reviewId) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = 'user_review_$reviewId';
-      final stored = prefs.getString(key);
-      if (stored != null) {
-        return Map<String, dynamic>.from(jsonDecode(stored));
-      }
-    } catch (e) {
-      debugPrint('Error getting user-review relationship: $e');
-    }
-    return {};
-  }
-
-  void _storeReviewLocally(int productId, Map<String, dynamic> review) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = 'local_reviews_$productId';
-      final existing = prefs.getStringList(key) ?? [];
-      existing.add(jsonEncode(review));
-      await prefs.setStringList(key, existing);
-    } catch (e) {
-      debugPrint('Error storing review locally: $e');
-    }
-  }
-
-  Future<List<Map<String, dynamic>>> _getLocalReviews(int productId) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = 'local_reviews_$productId';
-      final stored = prefs.getStringList(key) ?? [];
-      return stored
-          .map((e) => Map<String, dynamic>.from(jsonDecode(e)))
-          .toList();
-    } catch (e) {
-      debugPrint('Error getting local reviews: $e');
-      return [];
-    }
-  }
-
-  /// Top Rated
-  Future<List<Map<String, dynamic>>> getTopRatedProducts({
-    required int idOrCategory,
-  }) async {
-    try {
-      final raw = await get(ApiPaths.topRatedProducts(idOrCategory));
-
-      final List items;
-      if (raw is Map && raw['data'] is List) {
-        items = raw['data'];
-      } else if (raw is List) {
-        items = raw;
-      } else {
-        return [];
-      }
-
-      return items
-          .whereType<Map<String, dynamic>>()
-          .map<Map<String, dynamic>>(_mapMaherItemToProductJson)
-          .toList();
-    } catch (e) {
-      debugPrint('getTopRatedProducts error: $e');
-      return [];
-    }
-  }
-
-  Future<Map<String, dynamic>> searchDashboardProductsClientFiltered({
-    required int page,
-    required int perPage,
-    required Map<String, dynamic> safeFilter,
-    int? colorId,
-    int? stoneId,
-    double? minPrice,
-    double? maxPrice,
-    String? sortCol, // 'price' | 'createdAt'
-    String? sortType, // 'ASC' | 'DESC'
-  }) async {
-    // 1) نجيب الداتا الخام من /search من غير المفاتيح اللي بتكسر الـ API
-    final raw = await searchDashboardProducts(
-      filter: safeFilter,
-      order: null, // متبعتش sort هنا
-      page: 1, // هنفلتر محلي، فهات صفحة كبيرة (هنقصها بعدين)
-      limit: 200, // رقم معقول لتجميع نتائج كفاية
-    );
-
-    // ناخد الـ items الخام من المصدر نفسه (قبل التحويل لـ Product)
-    // هنا هنرجع للـ endpoint تاني عشان ناخد الـ raw items بدلاً من Product،
-    // أو نعيد استخدام نفس النداء لكن نستخرج الـ raw من استجابة الـ post الأصلية.
-    // بما إن searchDashboardProducts رجّع Products بالفعل، هنعمل نداء خام هنا:
-    final endpoint = '${ApiPaths.productsSearch}?limit=200&page=1';
-    final Map<String, dynamic> body = {};
-    if (safeFilter.isNotEmpty) body.addAll(safeFilter);
-    final rawResp = await post(endpoint, body);
-    final data = (rawResp['data'] ?? {}) as Map<String, dynamic>;
-    final items = List<Map<String, dynamic>>.from(data['items'] ?? const []);
-
-    // 2) فلترة محلية على الـ items الخام
-    bool _byColor(Map<String, dynamic> m) {
-      if (colorId == null) return true;
-      final colorsId = m['colorsId'];
-      if (colorsId is Map<String, dynamic>) {
-        final id = colorsId['id'];
-        if (id is num) return id.toInt() == colorId;
-        return int.tryParse('$id') == colorId;
-      }
-      return true; // لو مش راجعة قيمة، ما نستبعدوش
-    }
-
-    bool _byStone(Map<String, dynamic> m) {
-      if (stoneId == null) return true;
-      final st = m['stones'];
-      if (st is List) {
-        for (final s in st) {
-          if (s is Map<String, dynamic>) {
-            final id = s['id'];
-            if (id is num && id.toInt() == stoneId) return true;
-            if (int.tryParse('$id') == stoneId) return true;
-          }
-        }
-        return false;
-      }
-      return true; // لو مفيش stones نعدّيه
-    }
-
-    bool _byPrice(Map<String, dynamic> m) {
-      final pStr = m['price']?.toString();
-      final p = double.tryParse(pStr ?? '') ?? 0.0;
-      if (minPrice != null && p < minPrice) return false;
-      if (maxPrice != null && p > maxPrice) return false;
-      return true;
-    }
-
-    List<Map<String, dynamic>> filtered =
-        items.where((m) => _byColor(m) && _byStone(m) && _byPrice(m)).toList();
-
-    // 3) سورت محلي
-    int _cmpNum(num a, num b) => a.compareTo(b);
-    int _cmpDate(DateTime a, DateTime b) => a.compareTo(b);
-
-    int _priceCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
-      final pa = double.tryParse(a['price']?.toString() ?? '') ?? 0.0;
-      final pb = double.tryParse(b['price']?.toString() ?? '') ?? 0.0;
-      return _cmpNum(pa, pb);
-    }
-
-    int _dateCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
-      DateTime parse(dynamic v) {
-        try {
-          return DateTime.parse(v?.toString() ?? '').toUtc();
-        } catch (_) {
-          return DateTime.fromMillisecondsSinceEpoch(0).toUtc();
-        }
-      }
-
-      return _cmpDate(parse(a['createdAt']), parse(b['createdAt']));
-    }
-
-    if (sortCol != null && sortType != null) {
-      final asc = sortType.toUpperCase() == 'ASC';
-      if (sortCol == 'price') {
-        filtered.sort((a, b) => asc ? _priceCmp(a, b) : _priceCmp(b, a));
-      } else if (sortCol == 'createdAt') {
-        filtered.sort((a, b) => asc ? _dateCmp(a, b) : _dateCmp(b, a));
-      }
-    }
-
-    // 4) تحويل للـ Product + Pagination محلي
-    final allProducts =
-        filtered
-            .map<Map<String, dynamic>>(_mapMaherItemToProductJson)
-            .map<Product>(Product.fromJson)
-            .toList();
-
-    final total = allProducts.length;
-    final start = (page - 1) * perPage;
-    final end = (start + perPage).clamp(0, total);
-    final slice = (start < end) ? allProducts.sublist(start, end) : <Product>[];
-
-    return {
-      'data': slice,
-      'meta': {
-        'total': total,
-        'last_page': (total / perPage).ceil().clamp(1, 9999),
-        'current_page': page,
-        'per_page': perPage,
-      },
-    };
-  }
-
-  // -------------------- Filters/Category --------------------
-  Future<Map<String, dynamic>> getProductsByCategorySlug({
-    required String slug,
-    String? parentSlug,
-    int page = 1,
-    int limit = 12,
-    String? order, // not used هنا
-    int? colorId,
-    int? stoneId,
-    double? minPrice,
-    double? maxPrice,
-    String? sortCol, // price / createdAt
-    String? sortType, // ASC / DESC
-  }) async {
-    Future<Map<String, dynamic>> _hit({bool withSort = true}) async {
-      final qs = StringBuffer(
-        '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(slug)}',
-      );
-
-      // جرّب بالـ sort فقط لو معتمد
-      if (withSort &&
-          sortCol != null &&
-          sortCol.isNotEmpty &&
-          sortType != null &&
-          sortType.isNotEmpty) {
-        qs.write('&sortCol=$sortCol&sortType=$sortType');
-      }
-
-      final Map<String, dynamic> payload = {'available': true};
-      if (colorId != null) payload['colorsId'] = colorId;
-      if (stoneId != null) payload['stones'] = stoneId;
-      if (minPrice != null) {
-        payload['min_price'] = minPrice;
-        payload['minPrice'] = minPrice;
-      }
-      if (maxPrice != null) {
-        payload['max_price'] = maxPrice;
-        payload['maxPrice'] = maxPrice;
-      }
-
-      final res = await post(qs.toString(), payload);
-
-      final data = (res['data'] as Map?) ?? const {};
-      final list = (data['list'] as Map?) ?? const {};
-      final items = (list['items'] as List?) ?? const [];
-      final meta = (list['meta'] as Map?) ?? const {};
-
-      final products =
-          items
-              .whereType<Map<String, dynamic>>()
-              .map((m) => Product.fromJson(_mapMaherItemToProductJson(m)))
-              .toList();
-
-      return {
-        'data': products,
-        'meta': {
-          'totalItems': meta['totalItems'] ?? products.length,
-          'itemsPerPage': meta['itemsPerPage'] ?? limit,
-          'totalPages': meta['totalPages'] ?? 1,
-          'currentPage': meta['currentPage'] ?? page,
-        },
-      };
-    }
-
-    // 1) جرّب بالـ sort
-    try {
-      return await _hit(withSort: true);
-    } catch (e) {
-      // 2) fallback: لو السيرفر رجّع 500 أو فشل لأي سبب، جرّب بدون sort
-      try {
-        return await _hit(withSort: false);
-      } catch (_) {
-        rethrow; // سيبه يطلع للـ UI لو فشل تاني
-      }
-    }
-  }
-
+  // -------------------- Filters/Category meta --------------------
   Future<Map<String, dynamic>> getFilters(int? categoryId) async {
     String endpoint = '/api/v1/ecommerce/filters';
     if (categoryId != null) endpoint += '?category=$categoryId';
 
     try {
       final res = await get(endpoint);
-
       dynamic raw = res;
       if (res is Map && res['data'] != null) {
         raw = res['data'];
       }
-
       if (raw is Map<String, dynamic>) {
         return raw;
       } else {
@@ -1074,4 +993,35 @@ class ProductService extends BaseService {
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
   }
+
+  // -------------------- Top Rated --------------------
+  Future<List<Map<String, dynamic>>> getTopRatedProducts({
+    required int idOrCategory,
+  }) async {
+    try {
+      final raw = await get(ApiPaths.topRatedProducts(idOrCategory));
+      final List items;
+      if (raw is Map && raw['data'] is List) {
+        items = raw['data'];
+      } else if (raw is List) {
+        items = raw;
+      } else {
+        return [];
+      }
+      return items
+          .whereType<Map<String, dynamic>>()
+          .map(_mapBackendItemToProductJson)
+          .toList();
+    } catch (e) {
+      debugPrint('getTopRatedProducts error: $e');
+      return [];
+    }
+  }
+}
+
+class _CacheEntry<T> {
+  final T data;
+  final DateTime expiry;
+  _CacheEntry(this.data, this.expiry);
+  bool get isExpired => DateTime.now().isAfter(expiry);
 }

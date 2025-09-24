@@ -74,6 +74,8 @@ dependencies:
   # PDF viewer for displaying PDF files
   flutter_pdfview: ^1.3.2
   video_player: ^2.9.1
+  flutter_cache_manager: ^3.4.1
+
 
 
 dev_dependencies:
@@ -103,14 +105,13 @@ flutter:
   # To add assets to your application, add an assets section, like this:
   assets:
     - .env
+    - assets/
     - assets/images/
     - assets/svg/
     - assets/images/icons/
     - assets/images/onboarding/
     - assets/translations/
-    - lib/translations/
-    - assets/translations/en.json
-    - assets/translations/ar.json
+
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
@@ -148,11 +149,11 @@ flutter_launcher_icons:
 flutter_native_splash:
   android: true
   ios: true
-  color: "bba97b"
+  color: "#bba97b"
   image: "assets/images/logoWhite.png"
   fullscreen: true
   android_12:
     image: "assets/images/logoWhite.png"
-    color: "bba97b"
+    color: "#bba97b"
 
 

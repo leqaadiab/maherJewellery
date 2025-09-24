@@ -14,8 +14,7 @@ class SignUpScreen extends StatefulWidget {
 }
 
 class _SignUpScreenState extends State<SignUpScreen> {
-  final _firstNameController = TextEditingController();
-  final _lastNameController = TextEditingController();
+  final _fullNameController = TextEditingController();
   final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -26,8 +25,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
 
   @override
   void dispose() {
-    _firstNameController.dispose();
-    _lastNameController.dispose();
+    _fullNameController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
     _passwordController.dispose();
@@ -58,12 +56,18 @@ class _SignUpScreenState extends State<SignUpScreen> {
     });
 
     try {
+      // نقسم الـ full name لـ first و last name للـ RegisterRequest
+      final fullName = _fullNameController.text.trim();
+      final nameParts = fullName.split(' ');
+      final firstName = nameParts.isNotEmpty ? nameParts.first : '';
+      final lastName = nameParts.length > 1 ? nameParts.skip(1).join(' ') : '';
+
       final request = RegisterRequest(
-        firstName: _firstNameController.text,
-        lastName: _lastNameController.text,
+        firstName: firstName,
+        lastName: lastName,
         email: _emailController.text,
         password: _passwordController.text,
-        phone: _phoneController.text,
+        phone: _phoneController.text.isEmpty ? null : _phoneController.text,
         passwordConfirmation: _passwordConfirmationController.text,
       );
 
@@ -72,7 +76,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(response.message ?? 'success'.tr()),
+            content: Text(response.message ?? 'successfully_registered'.tr()),
             backgroundColor: AppColors.success,
           ),
         );
@@ -116,7 +120,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   ),
                 ),
               ),
-
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.center,
@@ -130,39 +133,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
               ),
               const SizedBox(height: 32),
               Text(
-                'auth.first_name'.tr(),
+                'auth.full_name'.tr(),
                 style: kAppTextStyle(fontSize: 14, fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 8),
               TextField(
-                controller: _firstNameController,
+                controller: _fullNameController,
                 decoration: InputDecoration(
                   hintText: 'example',
-                  // 'auth.first_name_placeholder'.tr(),
-                  hintStyle: kAppTextStyle(
-                    color: AppColors.getHintTextColor(context),
-                  ),
-                  filled: true,
-                  fillColor: AppColors.getSurfaceColor(context),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                  contentPadding: const EdgeInsets.all(16),
-                ),
-                keyboardType: TextInputType.name,
-                textCapitalization: TextCapitalization.words,
-              ),
-              const SizedBox(height: 24),
-              Text(
-                'auth.last_name'.tr(),
-                style: kAppTextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _lastNameController,
-                decoration: InputDecoration(
-                  hintText: 'example'.tr(),
                   hintStyle: kAppTextStyle(
                     color: AppColors.getHintTextColor(context),
                   ),

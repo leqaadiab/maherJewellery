@@ -34,7 +34,7 @@ class ApiPaths {
   // Search with pagination (POST with query ?limit=&page=)
   static const String productsSearch = '/api/products/search';
   static String topRatedProducts(int id) =>
-      '/api/products/topRate@Products/$id';
+      '/api/products/topRatedProducts/$id';
 
   // Reviews / comments
 
@@ -55,4 +55,12 @@ class ApiPaths {
   static String cartItemById(int id) => '/api/cartItems/$id'; // DELETE
   static const String carts = '/api/carts';
   static const String getMyCart = '/api/carts/getMyCart';
+
+  static const String shippingMethods = '/api/shippingMethods';
+  static const String cities = '/api/cities';
+  static String paymentTypes(double amount) =>
+      '/api/carts/getPaymentTypes/$amount';
+
+  static String cartById(int id) => '/api/carts/$id';
+  static const String createCheckout = '/api/carts/createCheckout';
 }

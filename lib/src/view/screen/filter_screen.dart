@@ -7,14 +7,27 @@ import 'package:martfury/src/theme/app_fonts.dart';
 class FilterScreen extends StatefulWidget {
   final int? categoryId;
   final int? brandId;
+  final Map<String, dynamic>? initialFilters; // إضافة هذا
 
-  const FilterScreen({super.key, this.categoryId, this.brandId});
+  const FilterScreen({
+    super.key,
+    this.categoryId,
+    this.brandId,
+    this.initialFilters,
+  });
 
   @override
   State<FilterScreen> createState() => _FilterScreenState();
 }
 
-class _FilterScreenState extends State<FilterScreen> {
+class _FilterScreenState extends State<FilterScreen>
+    with TickerProviderStateMixin {
+  // Animation Controllers
+  late AnimationController _fadeAnimationController;
+  late AnimationController _slideAnimationController;
+  late Animation<double> _fadeAnimation;
+  late Animation<Offset> _slideAnimation;
+
   // Price
   RangeValues _priceRange = const RangeValues(0, 0);
   double _maxPrice = 5000.0;
@@ -32,20 +45,60 @@ class _FilterScreenState extends State<FilterScreen> {
   int? _selectedColorId;
   int? _selectedStoneId;
 
-  // ScrollControllers (fix Scrollbar assertion)
+  // ScrollControllers
   late final ScrollController _colorsScrollController;
   late final ScrollController _stonesScrollController;
+  late final ScrollController _mainScrollController;
 
   // UI state
   final Map<String, bool> _expandedSections = {};
   int? _selectedCategoryId;
 
+  // Filter count for badge
+  int get _activeFiltersCount {
+    int count = 0;
+    count += _selectedFilters.values.fold(0, (sum, list) => sum + list.length);
+    if (_selectedColorId != null) count++;
+    if (_selectedStoneId != null) count++;
+    if (_priceRange.start > 0 || _priceRange.end < _maxPrice) count++;
+    return count;
+  }
+
   @override
   void initState() {
     super.initState();
     _selectedCategoryId = widget.categoryId;
+    _initializeFromInitialFilters();
+
+    // Initialize controllers
     _colorsScrollController = ScrollController();
     _stonesScrollController = ScrollController();
+    _mainScrollController = ScrollController();
+
+    // Initialize animations
+    _fadeAnimationController = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    );
+
+    _slideAnimationController = AnimationController(
+      duration: const Duration(milliseconds: 400),
+      vsync: this,
+    );
+
+    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _fadeAnimationController, curve: Curves.easeOut),
+    );
+
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, 0.3),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _slideAnimationController,
+        curve: Curves.easeOutCubic,
+      ),
+    );
 
     _fetchFilterData();
     _fetchColorsAndStones();
@@ -55,7 +108,47 @@ class _FilterScreenState extends State<FilterScreen> {
   void dispose() {
     _colorsScrollController.dispose();
     _stonesScrollController.dispose();
+    _mainScrollController.dispose();
+    _fadeAnimationController.dispose();
+    _slideAnimationController.dispose();
     super.dispose();
+  }
+
+  void _initializeFromInitialFilters() {
+    if (widget.initialFilters != null) {
+      // معالجة colorId
+      if (widget.initialFilters!['colorId'] != null) {
+        _selectedColorId = int.tryParse(
+          widget.initialFilters!['colorId'].toString(),
+        );
+      }
+
+      // معالجة stoneId
+      if (widget.initialFilters!['stoneId'] != null) {
+        _selectedStoneId = int.tryParse(
+          widget.initialFilters!['stoneId'].toString(),
+        );
+      }
+
+      // معالجة priceRange
+      if (widget.initialFilters!['priceRange'] != null) {
+        final priceRange =
+            widget.initialFilters!['priceRange'] as Map<String, dynamic>;
+        _priceRange = RangeValues(
+          (priceRange['min'] as num).toDouble(),
+          (priceRange['max'] as num).toDouble(),
+        );
+      }
+
+      // معالجة الفلاتر الأخرى (tags, attributes, etc.)
+      widget.initialFilters!.forEach((key, value) {
+        if (key.startsWith('attr_set_') && value is List) {
+          _selectedFilters[key] = List<String>.from(value);
+        } else if (key == 'tags' && value is List) {
+          _selectedFilters[key] = List<String>.from(value);
+        }
+      });
+    }
   }
 
   Future<void> _fetchColorsAndStones() async {
@@ -68,7 +161,7 @@ class _FilterScreenState extends State<FilterScreen> {
         _stones = stones;
       });
     } catch (_) {
-      // يمكن إظهار تنبيه بسيط إن رغبت
+      // Handle error silently or show a snackbar
     }
   }
 
@@ -82,8 +175,8 @@ class _FilterScreenState extends State<FilterScreen> {
       final filters = await _productService.getFilters(_selectedCategoryId);
       if (!mounted) return;
 
-      final Map<String, dynamic> safe =
-          filters is Map<String, dynamic> ? filters : <String, dynamic>{};
+      final Map<String, dynamic> safe;
+      safe = filters;
 
       setState(() {
         _filterData = safe;
@@ -102,6 +195,10 @@ class _FilterScreenState extends State<FilterScreen> {
 
         _isLoadingFilters = false;
       });
+
+      // Start animations after data is loaded
+      _fadeAnimationController.forward();
+      _slideAnimationController.forward();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -110,21 +207,6 @@ class _FilterScreenState extends State<FilterScreen> {
         _filterData = <String, dynamic>{};
       });
     }
-  }
-
-  void _handleBrandSelection(String brandId) {
-    setState(() {
-      const filterKey = 'brands';
-      _selectedFilters.putIfAbsent(filterKey, () => []);
-      if (_selectedFilters[filterKey]!.contains(brandId)) {
-        _selectedFilters[filterKey]!.remove(brandId);
-        if (_selectedFilters[filterKey]!.isEmpty) {
-          _selectedFilters.remove(filterKey);
-        }
-      } else {
-        _selectedFilters[filterKey]!.add(brandId);
-      }
-    });
   }
 
   void _handleTagSelection(String tagId) {
@@ -166,424 +248,527 @@ class _FilterScreenState extends State<FilterScreen> {
     });
   }
 
+  void _clearAllFilters() {
+    setState(() {
+      _selectedFilters.clear();
+      _priceRange = RangeValues(0, _maxPrice);
+      _selectedColorId = null;
+      _selectedStoneId = null;
+    });
+
+    // Show feedback
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('all_filters_cleared'.tr(), style: kAppTextStyle()),
+        backgroundColor: AppColors.success,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final List<Widget> filterSections = [];
-
-    if (_isLoadingFilters) {
-      filterSections.addAll(_buildLoadingState());
-    } else if (_filtersError != null) {
-      filterSections.add(
-        Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Text('Error loading filters: $_filtersError'),
-        ),
-      );
-    } else {
-      // === By Category ===
-      if (_filterData.containsKey('categories') &&
-          _filterData['categories'] is List &&
-          (_filterData['categories'] as List).isNotEmpty) {
-        filterSections.add(
-          _buildSection(
-            'By Category',
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                border: Border.all(color: AppColors.getBorderColor(context)),
-                borderRadius: BorderRadius.circular(8),
-                color: AppColors.getSurfaceColor(context),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String?>(
-                  isExpanded: true,
-                  value: _selectedCategoryId?.toString(),
-                  hint: Text(
-                    'Select Category',
-                    style: kAppTextStyle(
-                      color: AppColors.getHintTextColor(context),
-                      fontSize: 14,
-                    ),
-                  ),
-                  items: <DropdownMenuItem<String?>>[
-                    DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text(
-                        'All Categories',
-                        style: kAppTextStyle(
-                          fontSize: 14,
-                          color: AppColors.getPrimaryTextColor(context),
-                        ),
-                      ),
-                    ),
-                    ...(_filterData['categories'] as List<dynamic>)
-                        .map<DropdownMenuItem<String?>>((category) {
-                          final String name =
-                              category['name']?.toString() ??
-                              'Unnamed Category';
-                          final String id = category['id']?.toString() ?? '';
-                          if (id.isEmpty) {
-                            return const DropdownMenuItem(
-                              value: null,
-                              child: SizedBox.shrink(),
-                            );
-                          }
-                          return DropdownMenuItem<String?>(
-                            value: id,
-                            child: Text(
-                              name,
-                              style: kAppTextStyle(
-                                fontSize: 14,
-                                color: AppColors.getPrimaryTextColor(context),
-                              ),
-                            ),
-                          );
-                        })
-                        .toList(),
-                  ],
-                  onChanged: (String? value) {
-                    setState(() {
-                      if (value == null || value.isEmpty) {
-                        _selectedFilters.remove('categories');
-                        _selectedCategoryId = null;
-                      } else {
-                        _selectedFilters['categories'] = [value];
-                        _selectedCategoryId = int.tryParse(value);
-                      }
-                    });
-                    _fetchFilterData();
-                  },
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-
-      // === Colors (radio) ===
-      filterSections.add(
-        _buildSection(
-          'Colors',
-          _colors.isEmpty
-              ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8.0),
-                child: Text('No colors available.'),
-              )
-              : _buildRadioList(
-                items: _colors,
-                selectedId: _selectedColorId,
-                onChanged: (val) => setState(() => _selectedColorId = val),
-                controller: _colorsScrollController, // 👈 مهم
-              ),
-        ),
-      );
-
-      // === Stones (radio) ===
-      filterSections.add(
-        _buildSection(
-          'Stones',
-          _stones.isEmpty
-              ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8.0),
-                child: Text('No stones available.'),
-              )
-              : _buildRadioList(
-                items: _stones,
-                selectedId: _selectedStoneId,
-                onChanged: (val) => setState(() => _selectedStoneId = val),
-                controller: _stonesScrollController, // 👈 مهم
-              ),
-        ),
-      );
-
-      // === Tags ===
-      if (_filterData.containsKey('tags') &&
-          _filterData['tags'] is List &&
-          (_filterData['tags'] as List).isNotEmpty) {
-        filterSections.add(
-          _buildSection(
-            'By Tag',
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children:
-                  (_filterData['tags'] as List<dynamic>).map<Widget>((tag) {
-                    final String name =
-                        tag['name']?.toString() ?? 'Unnamed Tag';
-                    final String slug = tag['slug']?.toString() ?? '';
-                    if (slug.isEmpty) return const SizedBox.shrink();
-                    final bool isSelected =
-                        _selectedFilters['tags']?.contains(slug) ?? false;
-                    return _buildChip(
-                      name,
-                      isSelected,
-                      (String _) => _handleTagSelection(slug),
-                    );
-                  }).toList(),
-            ),
-          ),
-        );
-      }
-
-      // === Attributes ===
-      if (_filterData.containsKey('attributes') &&
-          _filterData['attributes'] is List) {
-        for (final attributeSet in (_filterData['attributes'] as List)) {
-          final String sectionTitle =
-              attributeSet['title']?.toString() ?? 'Unknown Attribute';
-          final String attributeSetKey =
-              attributeSet['slug']?.toString() ??
-              attributeSet['id']?.toString() ??
-              sectionTitle.toLowerCase().replaceAll(' ', '_');
-          final List<dynamic>? attributeValues =
-              attributeSet['attributes'] as List<dynamic>?;
-
-          if (attributeValues != null && attributeValues.isNotEmpty) {
-            filterSections.add(
-              _buildSection(
-                'By $sectionTitle',
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children:
-                      attributeValues.map<Widget>((attrValue) {
-                        final String valueName =
-                            attrValue['title']?.toString() ?? 'Unnamed';
-                        final String valueId =
-                            attrValue['slug']?.toString() ?? '';
-                        if (valueId.isEmpty) return const SizedBox.shrink();
-
-                        final String filterMapKey = 'attr_set_$attributeSetKey';
-                        final bool isSelected =
-                            _selectedFilters[filterMapKey]?.contains(valueId) ??
-                            false;
-
-                        return _buildChip(
-                          valueName,
-                          isSelected,
-                          (String _) => _handleAttributeSetSelection(
-                            attributeSetKey,
-                            valueId,
-                          ),
-                        );
-                      }).toList(),
-                ),
-              ),
-            );
-          } else {
-            filterSections.add(
-              _buildSection(
-                'By $sectionTitle',
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8.0),
-                  child: Text('No $sectionTitle available.'),
-                ),
-              ),
-            );
-          }
-        }
-      }
-    }
-
     return Scaffold(
       backgroundColor: AppColors.getBackgroundColor(context),
-      appBar: AppBar(
-        backgroundColor: AppColors.primary,
-        elevation: 0,
-        automaticallyImplyLeading: false,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(
-          'filter.title'.tr(),
-          style: kAppTextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: Colors.black,
-          ),
-        ),
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [...filterSections, const SizedBox(height: 16)],
+      body: CustomScrollView(
+        controller: _mainScrollController,
+        slivers: [
+          // Enhanced App Bar with gradient
+          SliverAppBar(
+            leading: IconButton(
+              icon: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.grey[100],
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.arrow_back_ios,
+                  color: Colors.grey[700],
+                  size: 20,
+                ),
+              ),
+              onPressed: () => Navigator.pop(context),
+            ),
+            expandedHeight: 80,
+            floating: false,
+            pinned: true,
+            elevation: 0,
+            backgroundColor: Colors.transparent,
+            automaticallyImplyLeading: false,
+            flexibleSpace: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    AppColors.primary,
+                    AppColors.primary.withValues(alpha: 0.8),
+                  ],
+                ),
+              ),
+              child: FlexibleSpaceBar(
+                titlePadding: const EdgeInsets.only(
+                  left: 60,
+                  right: 60,
+                  bottom: 16,
+                ),
+                title: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'filter.title'.tr(),
+                            style: kAppTextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.getPrimaryTextColor(context),
+                            ),
+                          ),
+                          if (_activeFiltersCount > 0)
+                            Container(
+                              margin: const EdgeInsets.only(top: 4),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                tr(
+                                  'filter.active_count',
+                                  namedArgs: {'count': '$_activeFiltersCount'},
+                                ),
+                                style: kAppTextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.getSurfaceColor(context),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.getBorderColor(context).withOpacity(0.3),
-                  spreadRadius: 1,
-                  blurRadius: 4,
-                  offset: const Offset(0, -1),
+
+          // Filter Content
+          SliverToBoxAdapter(
+            child: AnimatedBuilder(
+              animation: _fadeAnimation,
+              builder: (context, child) {
+                return FadeTransition(
+                  opacity: _fadeAnimation,
+                  child: SlideTransition(
+                    position: _slideAnimation,
+                    child: _buildFilterContent(),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+
+      // Enhanced Bottom Action Bar
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: AppColors.getCardBackgroundColor(context),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.1),
+              blurRadius: 20,
+              offset: const Offset(0, -5),
+            ),
+          ],
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(24),
+            topRight: Radius.circular(24),
+          ),
+        ),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              children: [
+                // Clear All Button
+                Expanded(
+                  flex: 2,
+                  child: OutlinedButton.icon(
+                    onPressed:
+                        _activeFiltersCount > 0 ? _clearAllFilters : null,
+                    icon: Icon(
+                      Icons.clear_all_rounded,
+                      size: 18,
+                      color:
+                          _activeFiltersCount > 0
+                              ? AppColors.getPrimaryTextColor(context)
+                              : AppColors.getHintTextColor(context),
+                    ),
+                    label: Text(
+                      'filter.clear_all'.tr(),
+                      style: kAppTextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color:
+                            _activeFiltersCount > 0
+                                ? AppColors.getPrimaryTextColor(context)
+                                : AppColors.getHintTextColor(context),
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      side: BorderSide(
+                        color:
+                            _activeFiltersCount > 0
+                                ? AppColors.getBorderColor(context)
+                                : AppColors.getBorderColor(
+                                  context,
+                                ).withValues(alpha: 0.5),
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(width: 12),
+
+                // Apply Filters Button
+                Expanded(
+                  flex: 3,
+                  child: ElevatedButton.icon(
+                    onPressed: _applyFilters,
+                    icon: const Icon(Icons.tune_rounded, size: 18),
+                    label: Text(
+                      _activeFiltersCount > 0
+                          ? '($_activeFiltersCount)'
+                          : 'filter.view_results'.tr(),
+                      style: kAppTextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      elevation: 8,
+                      shadowColor: AppColors.primary.withValues(alpha: 0.4),
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {
-                      setState(() {
-                        _selectedFilters.clear();
-                        _priceRange = RangeValues(0, _maxPrice);
-                        _selectedColorId = null;
-                        _selectedStoneId = null;
-                      });
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.getPrimaryTextColor(context),
-                      backgroundColor: AppColors.getSurfaceColor(context),
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      side: BorderSide(
-                        color: AppColors.getBorderColor(context),
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _applyFilters() {
+    final Map<String, dynamic> appliedFilters = Map.from(_selectedFilters);
+
+    if (_selectedColorId != null) {
+      appliedFilters['colorId'] = _selectedColorId; // رقم وليس قائمة
+    } else {
+      appliedFilters.remove('colorId');
+    }
+
+    if (_selectedStoneId != null) {
+      appliedFilters['stoneId'] = _selectedStoneId; // رقم وليس قائمة
+    } else {
+      appliedFilters.remove('stoneId');
+    }
+
+    // Add price range if not default
+    if (_priceRange.start > 0 || _priceRange.end < _maxPrice) {
+      appliedFilters['priceRange'] = {
+        'min': _priceRange.start,
+        'max': _priceRange.end,
+      };
+    }
+
+    Navigator.pop(context, appliedFilters);
+  }
+
+  Widget _buildFilterContent() {
+    if (_isLoadingFilters) {
+      return _buildEnhancedLoadingState();
+    } else if (_filtersError != null) {
+      return _buildErrorState();
+    }
+
+    final List<Widget> filterSections = [];
+
+    // Colors Section
+    filterSections.add(_buildEnhancedColorsSection());
+
+    // Stones Section
+    filterSections.add(_buildEnhancedStonesSection());
+
+    // Attributes Sections
+    if (_filterData.containsKey('attributes') &&
+        _filterData['attributes'] is List) {
+      for (final attributeSet in (_filterData['attributes'] as List)) {
+        filterSections.add(_buildEnhancedAttributeSection(attributeSet));
+      }
+    }
+
+    return Column(
+      children: [
+        ...filterSections,
+        const SizedBox(height: 100), // Space for bottom bar
+      ],
+    );
+  }
+
+  Widget _buildEnhancedColorsSection() {
+    return _buildEnhancedSection(
+      title: 'colors'.tr(),
+      icon: Icons.palette_rounded,
+      content:
+          _colors.isEmpty
+              ? _buildEmptyState('')
+              : _buildEnhancedRadioList(
+                items: _colors,
+                selectedId: _selectedColorId,
+                onChanged: (val) => setState(() => _selectedColorId = val),
+                controller: _colorsScrollController,
+              ),
+    );
+  }
+
+  Widget _buildEnhancedStonesSection() {
+    return _buildEnhancedSection(
+      title: 'stones'.tr(),
+      icon: Icons.diamond_rounded,
+      content:
+          _stones.isEmpty
+              ? _buildEmptyState('')
+              : _buildEnhancedRadioList(
+                items: _stones,
+                selectedId: _selectedStoneId,
+                onChanged: (val) => setState(() => _selectedStoneId = val),
+                controller: _stonesScrollController,
+              ),
+    );
+  }
+
+  Widget _buildEnhancedAttributeSection(Map<String, dynamic> attributeSet) {
+    final String sectionTitle =
+        attributeSet['title']?.toString() ?? 'Unknown Attribute';
+    final String attributeSetKey =
+        attributeSet['slug']?.toString() ??
+        attributeSet['id']?.toString() ??
+        sectionTitle.toLowerCase().replaceAll(' ', '_');
+    final List<dynamic>? attributeValues =
+        attributeSet['attributes'] as List<dynamic>?;
+
+    if (attributeValues == null || attributeValues.isEmpty) {
+      return _buildEnhancedSection(
+        title: sectionTitle,
+        icon: Icons.tune_rounded,
+        content: _buildEmptyState('No $sectionTitle available'),
+      );
+    }
+
+    return _buildEnhancedSection(
+      title: sectionTitle,
+      icon: Icons.tune_rounded,
+      content: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children:
+            attributeValues.map<Widget>((attrValue) {
+              final String valueName =
+                  attrValue['title']?.toString() ?? 'Unnamed';
+              final String valueId = attrValue['slug']?.toString() ?? '';
+              if (valueId.isEmpty) return const SizedBox.shrink();
+
+              final String filterMapKey = 'attr_set_$attributeSetKey';
+              final bool isSelected =
+                  _selectedFilters[filterMapKey]?.contains(valueId) ?? false;
+
+              return _buildEnhancedChip(
+                valueName,
+                isSelected,
+                () => _handleAttributeSetSelection(attributeSetKey, valueId),
+              );
+            }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildEnhancedSection({
+    required String title,
+    required IconData icon,
+    required Widget content,
+  }) {
+    final bool isExpanded = _expandedSections.putIfAbsent(title, () => true);
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.getCardBackgroundColor(context),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: AppColors.getBorderColor(context).withValues(alpha: 0.3),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Enhanced Section Header
+          InkWell(
+            onTap: () => _toggleSectionExpansion(title),
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(20),
+              topRight: Radius.circular(20),
+            ),
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    AppColors.primary.withValues(alpha: 0.05),
+                    AppColors.primary.withValues(alpha: 0.02),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(20),
+                  topRight: Radius.circular(20),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
                     ),
+                    child: Icon(icon, size: 20, color: AppColors.primary),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
                     child: Text(
-                      'filter.clear_all'.tr(),
+                      title,
                       style: kAppTextStyle(
                         fontSize: 16,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
                         color: AppColors.getPrimaryTextColor(context),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      final Map<String, dynamic> appliedFilters = Map.from(
-                        _selectedFilters,
-                      );
-
-                      if (_selectedColorId != null) {
-                        appliedFilters['colorId'] = _selectedColorId;
-                      } else {
-                        appliedFilters.remove('colorId');
-                      }
-
-                      if (_selectedStoneId != null) {
-                        appliedFilters['stoneId'] = _selectedStoneId;
-                      } else {
-                        appliedFilters.remove('stoneId');
-                      }
-
-                      Navigator.pop(context, appliedFilters);
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    child: Text(
-                      'filter.view_results'.tr(),
-                      style: kAppTextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
+                  AnimatedRotation(
+                    turns: isExpanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: AppColors.getSecondaryTextColor(context),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
+          ),
+
+          // Section Content with Animation
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeInOut,
+            height: isExpanded ? null : 0,
+            child:
+                isExpanded
+                    ? Padding(padding: const EdgeInsets.all(20), child: content)
+                    : const SizedBox.shrink(),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSection(String title, Widget content) {
-    final bool isExpanded = _expandedSections.putIfAbsent(title, () => true);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        InkWell(
-          onTap: () => _toggleSectionExpansion(title),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  title,
-                  style: kAppTextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.getPrimaryTextColor(context),
-                  ),
-                ),
-                Icon(
-                  isExpanded
-                      ? Icons.keyboard_arrow_up
-                      : Icons.keyboard_arrow_down,
-                  color: AppColors.getSecondaryTextColor(context),
-                ),
-              ],
+  Widget _buildEnhancedChip(String label, bool isSelected, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color:
+              isSelected
+                  ? AppColors.primary.withValues(alpha: 0.1)
+                  : AppColors.getSurfaceColor(context),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color:
+                isSelected
+                    ? AppColors.primary
+                    : AppColors.getBorderColor(context).withValues(alpha: 0.5),
+            width: isSelected ? 2 : 1,
+          ),
+          boxShadow:
+              isSelected
+                  ? [
+                    BoxShadow(
+                      color: AppColors.primary.withValues(alpha: 0.2),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                  : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isSelected) ...[
+              const Icon(
+                Icons.check_circle_rounded,
+                size: 16,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 6),
+            ],
+            Text(
+              label,
+              style: kAppTextStyle(
+                color:
+                    isSelected
+                        ? AppColors.primary
+                        : AppColors.getSecondaryTextColor(context),
+                fontSize: 14,
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+              ),
             ),
-          ),
+          ],
         ),
-        if (isExpanded)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: content,
-          ),
-        const Divider(height: 32),
-      ],
+      ),
     );
   }
 
-  Widget _buildChip(
-    String label,
-    bool isSelected,
-    ValueChanged<String> onSelected,
-  ) {
-    return FilterChip(
-      label: Text(
-        label,
-        style: kAppTextStyle(
-          color:
-              isSelected
-                  ? Colors.black
-                  : AppColors.getSecondaryTextColor(context),
-          fontSize: 14,
-        ),
-      ),
-      selected: isSelected,
-      onSelected: (bool selected) => onSelected(label),
-      backgroundColor: AppColors.getSurfaceColor(context),
-      selectedColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color:
-              isSelected
-                  ? AppColors.primary
-                  : AppColors.getBorderColor(context),
-        ),
-      ),
-      showCheckmark: false,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-    );
-  }
-
-  /// قائمة راديو للّون/الحجر مع Scrollbar له نفس الـ controller
-  Widget _buildRadioList({
+  Widget _buildEnhancedRadioList({
     required List<Map<String, dynamic>> items,
     required int? selectedId,
     required ValueChanged<int?> onChanged,
@@ -593,36 +778,95 @@ class _FilterScreenState extends State<FilterScreen> {
     return Container(
       constraints: BoxConstraints(maxHeight: maxHeight),
       decoration: BoxDecoration(
-        border: Border.all(color: AppColors.getBorderColor(context)),
-        borderRadius: BorderRadius.circular(8),
         color: AppColors.getSurfaceColor(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppColors.getBorderColor(context).withValues(alpha: 0.5),
+        ),
       ),
       child: Scrollbar(
-        controller: controller, // 👈 مهم
+        controller: controller,
         thumbVisibility: true,
         child: ListView(
-          controller: controller, // 👈 مهم
+          controller: controller,
           shrinkWrap: true,
           children: [
-            RadioListTile<int?>(
-              value: null,
-              groupValue: selectedId,
-              onChanged: onChanged,
-              title: Text('All', style: kAppTextStyle(fontSize: 14)),
-              dense: true,
-              visualDensity: VisualDensity.compact,
-            ),
-            ...items.map((m) {
-              final int? id = m['id'] as int?;
-              final String name = (m['nameEn'] ?? m['name'] ?? '').toString();
-              if (id == null) return const SizedBox.shrink();
-              return RadioListTile<int?>(
-                value: id,
+            // All option
+            Container(
+              decoration: BoxDecoration(
+                color:
+                    selectedId == null
+                        ? AppColors.primary.withValues(alpha: 0.1)
+                        : Colors.transparent,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(16),
+                  topRight: Radius.circular(16),
+                ),
+              ),
+              child: RadioListTile<int?>(
+                value: null,
                 groupValue: selectedId,
                 onChanged: onChanged,
-                title: Text(name, style: kAppTextStyle(fontSize: 14)),
+                title: Text(
+                  'All',
+                  style: kAppTextStyle(
+                    fontSize: 14,
+                    fontWeight:
+                        selectedId == null ? FontWeight.w600 : FontWeight.w500,
+                    color:
+                        selectedId == null
+                            ? AppColors.primary
+                            : AppColors.getPrimaryTextColor(context),
+                  ),
+                ),
+                activeColor: AppColors.primary,
                 dense: true,
                 visualDensity: VisualDensity.compact,
+              ),
+            ),
+
+            // Divider
+            Divider(
+              height: 1,
+              color: AppColors.getBorderColor(context).withValues(alpha: 0.3),
+            ),
+
+            // Items
+            ...items.map((item) {
+              final int? id = item['id'] as int?;
+              final String name =
+                  (item['nameEn'] ?? item['name'] ?? '').toString();
+              if (id == null) return const SizedBox.shrink();
+
+              final bool isSelected = selectedId == id;
+
+              return Container(
+                decoration: BoxDecoration(
+                  color:
+                      isSelected
+                          ? AppColors.primary.withValues(alpha: 0.1)
+                          : Colors.transparent,
+                ),
+                child: RadioListTile<int?>(
+                  value: id,
+                  groupValue: selectedId,
+                  onChanged: onChanged,
+                  title: Text(
+                    name,
+                    style: kAppTextStyle(
+                      fontSize: 14,
+                      fontWeight:
+                          isSelected ? FontWeight.w600 : FontWeight.w500,
+                      color:
+                          isSelected
+                              ? AppColors.primary
+                              : AppColors.getPrimaryTextColor(context),
+                    ),
+                  ),
+                  activeColor: AppColors.primary,
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                ),
               );
             }).whereType<Widget>(),
           ],
@@ -631,136 +875,83 @@ class _FilterScreenState extends State<FilterScreen> {
     );
   }
 
-  // ===== Skeletons =====
-  List<Widget> _buildLoadingState() {
-    return [
-      _buildCategorySkeletonSection(),
-      _buildBrandSkeletonSection(),
-      _buildPriceSkeletonSection(),
-      _buildTagSkeletonSection(),
-      _buildAttributeSkeletonSection(),
-      _buildAttributeSkeletonSection(),
-    ];
-  }
-
-  Widget _buildCategorySkeletonSection() {
-    return _buildSkeletonSection(
-      'By Category',
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-        decoration: BoxDecoration(
-          border: Border.all(color: AppColors.getBorderColor(context)),
-          borderRadius: BorderRadius.circular(8),
-          color: AppColors.getSurfaceColor(context),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Container(
-                height: 16,
-                decoration: BoxDecoration(
-                  color: AppColors.getSkeletonColor(context),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              width: 20,
-              height: 20,
-              decoration: BoxDecoration(
-                color: AppColors.getSkeletonColor(context),
-                borderRadius: BorderRadius.circular(4),
-              ),
-            ),
-          ],
+  Widget _buildEmptyState(String message) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppColors.getSurfaceColor(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppColors.getBorderColor(context).withValues(alpha: 0.3),
         ),
       ),
-    );
-  }
-
-  Widget _buildBrandSkeletonSection() {
-    return _buildSkeletonSection(
-      'By Brand',
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: List.generate(6, (index) => _buildChipSkeleton(index)),
-      ),
-    );
-  }
-
-  Widget _buildPriceSkeletonSection() {
-    return _buildSkeletonSection(
-      'By Price',
-      Column(
+      child: Column(
         children: [
-          Container(
-            height: 40,
-            margin: const EdgeInsets.symmetric(horizontal: 16),
-            child: Stack(
-              children: [
-                Positioned(
-                  top: 18,
-                  left: 0,
-                  right: 0,
-                  child: Container(
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: AppColors.getSkeletonColor(context),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 12,
-                  left: 20,
-                  child: Container(
-                    width: 16,
-                    height: 16,
-                    decoration: BoxDecoration(
-                      color: AppColors.getSkeletonColor(context),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 12,
-                  right: 40,
-                  child: Container(
-                    width: 16,
-                    height: 16,
-                    decoration: BoxDecoration(
-                      color: AppColors.getSkeletonColor(context),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-              ],
+          Icon(
+            Icons.inbox_rounded,
+            size: 48,
+            color: AppColors.getHintTextColor(context),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            message,
+            style: kAppTextStyle(
+              fontSize: 14,
+              color: AppColors.getSecondaryTextColor(context),
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppColors.getCardBackgroundColor(context),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.error.withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        children: [
+          const Icon(
+            Icons.error_outline_rounded,
+            size: 48,
+            color: AppColors.error,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Error Loading Filters',
+            style: kAppTextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: AppColors.getPrimaryTextColor(context),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Container(
-                  width: 40,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    color: AppColors.getSkeletonColor(context),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                ),
-                Container(
-                  width: 50,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    color: AppColors.getSkeletonColor(context),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                ),
-              ],
+          const SizedBox(height: 8),
+          Text(
+            'Please check your connection and try again',
+            style: kAppTextStyle(
+              fontSize: 14,
+              color: AppColors.getSecondaryTextColor(context),
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton.icon(
+            onPressed: _fetchFilterData,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Retry'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
           ),
         ],
@@ -768,83 +959,143 @@ class _FilterScreenState extends State<FilterScreen> {
     );
   }
 
-  Widget _buildTagSkeletonSection() {
-    return _buildSkeletonSection(
-      'By Tag',
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: List.generate(4, (index) => _buildChipSkeleton(index)),
-      ),
-    );
-  }
-
-  Widget _buildAttributeSkeletonSection() {
-    return _buildSkeletonSection(
-      'By Attribute',
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: List.generate(5, (index) => _buildChipSkeleton(index)),
-      ),
-    );
-  }
-
-  Widget _buildSkeletonSection(String title, Widget content) {
+  // Enhanced Loading State
+  Widget _buildEnhancedLoadingState() {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                width: 120,
-                height: 16,
-                decoration: BoxDecoration(
-                  color: AppColors.getSkeletonColor(context),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              Container(
-                width: 20,
-                height: 20,
-                decoration: BoxDecoration(
-                  color: AppColors.getSkeletonColor(context),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: content,
-        ),
-        const Divider(height: 32),
+        _buildLoadingSectionSkeleton('Price Range', Icons.attach_money_rounded),
+        _buildLoadingSectionSkeleton('Category', Icons.category_rounded),
+        _buildLoadingSectionSkeleton('Colors', Icons.palette_rounded),
+        _buildLoadingSectionSkeleton('Stones', Icons.diamond_rounded),
+        _buildLoadingSectionSkeleton('Tags', Icons.label_rounded),
+        _buildLoadingSectionSkeleton('Attributes', Icons.tune_rounded),
+        const SizedBox(height: 100),
       ],
     );
   }
 
-  Widget _buildChipSkeleton(int index) {
-    final widths = [50.0, 70.0, 60.0, 80.0, 55.0, 65.0];
-    final width = widths[index % widths.length];
-
+  Widget _buildLoadingSectionSkeleton(String title, IconData icon) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
-        color: AppColors.getSurfaceColor(context),
+        color: AppColors.getCardBackgroundColor(context),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.getBorderColor(context)),
-      ),
-      child: Container(
-        width: width,
-        height: 14,
-        decoration: BoxDecoration(
-          color: AppColors.getSkeletonColor(context),
-          borderRadius: BorderRadius.circular(7),
+        border: Border.all(
+          color: AppColors.getBorderColor(context).withValues(alpha: 0.3),
         ),
+      ),
+      child: Column(
+        children: [
+          // Header skeleton
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: AppColors.getSkeletonColor(context).withValues(alpha: 0.3),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(20),
+                topRight: Radius.circular(20),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: AppColors.getSkeletonColor(context),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: AppColors.getSkeletonColor(context),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: AppColors.getSkeletonColor(context),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Content skeleton
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                if (title == 'Price Range') ...[
+                  // Price range specific skeleton
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        width: 60,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: AppColors.getSkeletonColor(context),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                      Container(
+                        width: 60,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: AppColors.getSkeletonColor(context),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  Container(
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppColors.getSkeletonColor(context),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                  ),
+                ] else if (title == 'Category') ...[
+                  // Dropdown skeleton
+                  Container(
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: AppColors.getSkeletonColor(context),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                ] else ...[
+                  // Chips skeleton
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: List.generate(6, (index) {
+                      final widths = [60.0, 80.0, 70.0, 90.0, 65.0, 75.0];
+                      final width = widths[index % widths.length];
+                      return Container(
+                        width: width,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: AppColors.getSkeletonColor(context),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      );
+                    }),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -1,9 +1,11 @@
 import 'package:easy_localization/easy_localization.dart'
     hide StringTranslateExtension;
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/svg.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 
 import '../../theme/app_fonts.dart';
+import '../../utils/app_network_image.dart';
 
 class ProductCard extends StatelessWidget {
   final String imageUrl;
@@ -65,7 +67,7 @@ class ProductCard extends StatelessWidget {
                   topLeft: Radius.circular(8),
                   topRight: Radius.circular(8),
                 ),
-                child: Image.network(
+                child: AppNetworkImage(
                   imageUrl,
                   width: double.infinity,
                   height: double.infinity,
@@ -107,31 +109,64 @@ class ProductCard extends StatelessWidget {
                     ),
                   ),
                   // Price section
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        displayPrice,
-                        style: kAppTextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.priceColor,
+                  Directionality(
+                    textDirection: Directionality.of(context),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        // Main Price with Riyal Symbol
+                        Row(
+                          children: [
+                            Text(
+                              displayPrice,
+                              style: kAppTextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.priceColor,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            SvgPicture.asset(
+                              'assets/svg/Saudi_Riyal_Symbol.svg',
+                              width: 16,
+                              height: 16,
+                              colorFilter: const ColorFilter.mode(
+                                AppColors.priceColor,
+                                BlendMode.srcIn,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 1),
-                      // Show original price only if there's a valid original price and discount
-                      if (hasDiscount) ...[
-                        Text(
-                          displayOriginalPrice,
-                          style: kAppTextStyle(
-                            fontSize: 16,
-                            decoration: TextDecoration.lineThrough,
-                            color: AppColors.originalPriceColor,
+                        const SizedBox(height: 1),
+
+                        // Show original price only if there's a valid original price and discount
+                        if (hasDiscount) ...[
+                          Row(
+                            children: [
+                              Text(
+                                displayOriginalPrice,
+                                style: kAppTextStyle(
+                                  fontSize: 16,
+                                  decoration: TextDecoration.lineThrough,
+                                  color: AppColors.originalPriceColor,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              SvgPicture.asset(
+                                'assets/svg/Saudi_Riyal_Symbol.svg',
+                                width: 16,
+                                height: 16,
+                                colorFilter: const ColorFilter.mode(
+                                  AppColors.originalPriceColor,
+                                  BlendMode.srcIn,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ], // Empty space when no sale price
-                    ],
+                        ], // Empty space when no sale price
+                      ],
+                    ),
                   ),
                   // Rating and seller info
                   if (rating != null ||

@@ -1,81 +1,90 @@
+// lib/src/service/custom_translation_loader.dart
 import 'dart:convert';
 import 'dart:ui';
 
-import 'package:flutter/services.dart';
 import 'package:easy_localization/easy_localization.dart' show AssetLoader;
+import 'package:flutter/services.dart';
 
-/// Custom translation loader that prioritizes user translations in assets/translations
-/// over default translations in lib/translations
+/// Robust loader:
+/// - Looks for locale files in BOTH:
+///     1) lib/translations (default/base)
+///     2) assets/translations (your overrides)
+/// - Tries: xx-YY.json → xx_YY.json → xx.json → en.json
+/// - Merges: default ⟶ user (user wins)
+/// - Always returns a non-null map (empty if nothing found)
 class CustomTranslationLoader extends AssetLoader {
   const CustomTranslationLoader();
 
+  // In-memory cache so we don't read the same asset multiple times.
+  static final Map<String, Map<String, dynamic>> _cache = {};
+
   @override
-  Future<Map<String, dynamic>?> load(String path, Locale locale) async {
-    final String languageCode = locale.languageCode;
-    final String fileName = '$languageCode.json';
+  Future<Map<String, dynamic>> load(String _, Locale locale) async {
+    final lang = locale.languageCode; // e.g. "en"
+    final country = locale.countryCode; // e.g. "US"
+    final tagDash = country == null ? lang : '$lang-$country'; // "en-US"
+    final tagUndr = country == null ? lang : '${lang}_$country'; // "en_US"
 
-    // First, try to load user translations from assets/translations
-    Map<String, dynamic>? userTranslations = await _loadTranslationsFromPath(
-      'assets/translations/$fileName',
-    );
+    // 1) Base/default translations (if you keep any there)
+    final defaultCandidates = <String>[
+      'lib/translations/$tagDash.json',
+      'lib/translations/$tagUndr.json',
+      'lib/translations/$lang.json',
+      'lib/translations/en.json',
+    ];
 
-    // Then, load default translations from lib/translations
-    Map<String, dynamic>? defaultTranslations = await _loadTranslationsFromPath(
-      'lib/translations/$fileName',
-    );
+    // 2) User overrides in assets/translations (primary source)
+    final userCandidates = <String>[
+      'assets/translations/$tagDash.json',
+      'assets/translations/$tagUndr.json',
+      'assets/translations/$lang.json',
+      'assets/translations/en.json',
+    ];
 
-    // If no default translations found, return user translations (or null)
-    if (defaultTranslations == null) {
-      return userTranslations;
+    Map<String, dynamic> merged = {};
+
+    // Load defaults first
+    for (final p in defaultCandidates) {
+      final m = await _readJson(p);
+      if (m != null) merged = _merge(merged, m);
     }
 
-    // If no user translations found, return default translations
-    if (userTranslations == null) {
-      return defaultTranslations;
+    // Then user overrides (win)
+    for (final p in userCandidates) {
+      final m = await _readJson(p);
+      if (m != null) merged = _merge(merged, m);
     }
 
-    // Merge translations: user translations override default translations
-
-    return _mergeTranslations(defaultTranslations, userTranslations);
+    return merged; // never null
   }
 
-  /// Load translations from a specific asset path
-  Future<Map<String, dynamic>?> _loadTranslationsFromPath(
-    String assetPath,
-  ) async {
+  Future<Map<String, dynamic>?> _readJson(String assetPath) async {
+    if (_cache.containsKey(assetPath)) return _cache[assetPath];
     try {
-      final String jsonString = await rootBundle.loadString(assetPath);
-      final Map<String, dynamic> result =
-          json.decode(jsonString) as Map<String, dynamic>;
-
-      return result;
-    } catch (e) {
-      // File doesn't exist or can't be loaded
-      return null;
+      final s = await rootBundle.loadString(assetPath);
+      final Map<String, dynamic> m = json.decode(s) as Map<String, dynamic>;
+      _cache[assetPath] = m;
+      return m;
+    } catch (_) {
+      return null; // not found or invalid – ignore silently
     }
   }
 
-  /// Merge two translation maps, with override taking precedence over base
-  Map<String, dynamic> _mergeTranslations(
+  Map<String, dynamic> _merge(
     Map<String, dynamic> base,
     Map<String, dynamic> override,
   ) {
-    final Map<String, dynamic> result = Map<String, dynamic>.from(base);
-
-    override.forEach((key, value) {
-      if (value is Map<String, dynamic> &&
-          result[key] is Map<String, dynamic>) {
-        // Recursively merge nested objects
-        result[key] = _mergeTranslations(
-          result[key] as Map<String, dynamic>,
-          value,
+    final out = Map<String, dynamic>.from(base);
+    override.forEach((k, v) {
+      if (v is Map && out[k] is Map) {
+        out[k] = _merge(
+          out[k] as Map<String, dynamic>,
+          v as Map<String, dynamic>,
         );
       } else {
-        // Override the value
-        result[key] = value;
+        out[k] = v;
       }
     });
-
-    return result;
+    return out;
   }
 }

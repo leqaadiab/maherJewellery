@@ -1,12 +1,12 @@
-import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:martfury/src/service/biometric_service.dart';
 import 'package:martfury/src/service/profile_service.dart';
 import 'package:martfury/src/service/token_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/view/widget/change_password_dialog.dart';
-import 'package:local_auth/local_auth.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -32,6 +32,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadBiometricSettings() async {
+    if (!mounted) return;
+
     setState(() {
       _isLoading = true;
     });
@@ -103,6 +105,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _toggleBiometric(bool value) async {
+    if (!mounted) return;
+
     setState(() {
       _isUpdating = true;
     });
@@ -123,29 +127,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           if (currentToken != null) {
             await BiometricService.setBiometricToken(currentToken);
-
             // Verify it was saved
             await BiometricService.getBiometricToken();
-          } else {}
+          }
 
           // Update API setting
           try {
             await _profileService.updateSettings(biometricEnabled: true);
           } catch (e) {
             // Continue even if API update fails
+            debugPrint('Failed to update biometric setting in API: $e');
           }
 
-          setState(() {
-            _isBiometricEnabled = true;
-          });
-
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('profile.biometric_enabled'.tr()),
-                backgroundColor: Colors.green,
-              ),
-            );
+            setState(() {
+              _isBiometricEnabled = true;
+            });
+
+            _showSnackBar('profile.biometric_enabled'.tr(), Colors.green);
           }
         }
       } else {
@@ -158,20 +157,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
           await _profileService.updateSettings(biometricEnabled: false);
         } catch (e) {
           // Continue even if API update fails
+          debugPrint('Failed to update biometric setting in API: $e');
         }
-
-        setState(() {
-          _isBiometricEnabled = false;
-        });
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('profile.biometric_disabled'.tr()),
-              backgroundColor: Colors.orange,
-            ),
-          );
+          setState(() {
+            _isBiometricEnabled = false;
+          });
+
+          _showSnackBar('profile.biometric_disabled'.tr(), Colors.orange);
         }
+      }
+    } catch (e) {
+      if (mounted) {
+        _showSnackBar('profile.biometric_error'.tr(), Colors.red);
       }
     } finally {
       if (mounted) {
@@ -180,6 +179,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
         });
       }
     }
+  }
+
+  void _showSnackBar(String message, Color backgroundColor) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: backgroundColor,
+        duration: const Duration(seconds: 3),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+    );
+  }
+
+  void _showChangePasswordDialog() {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const ChangePasswordDialog(),
+    );
   }
 
   String _getBiometricLabel() {
@@ -200,6 +221,148 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } else {
       return 'profile.use_biometric_to_login'.tr();
     }
+  }
+
+  Widget _buildSectionTitle(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Text(
+        title,
+        style: kAppTextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+          color: AppColors.getPrimaryTextColor(context),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSettingsCard({required Widget child}) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      decoration: BoxDecoration(
+        color: AppColors.getSurfaceColor(context),
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+
+  // Widget _buildBiometricToggle() {
+  //   if (!_isBiometricAvailable) {
+  //     return _buildSettingsCard(
+  //       child: Container(
+  //         width: double.infinity,
+  //         padding: const EdgeInsets.all(16),
+  //         child: Column(
+  //           crossAxisAlignment: CrossAxisAlignment.start,
+  //           children: [
+  //             Row(
+  //               children: [
+  //                 Icon(
+  //                   Icons.info_outline,
+  //                   color: AppColors.getSecondaryTextColor(context),
+  //                   size: 20,
+  //                 ),
+  //                 const SizedBox(width: 8),
+  //                 Text(
+  //                   'profile.biometric_not_available'.tr(),
+  //                   style: kAppTextStyle(
+  //                     fontSize: 16,
+  //                     fontWeight: FontWeight.w500,
+  //                     color: AppColors.getPrimaryTextColor(context),
+  //                   ),
+  //                 ),
+  //               ],
+  //             ),
+  //             const SizedBox(height: 8),
+  //             Text(
+  //               'profile.biometric_not_available_description'.tr(),
+  //               style: kAppTextStyle(
+  //                 fontSize: 14,
+  //                 color: AppColors.getSecondaryTextColor(context),
+  //               ),
+  //             ),
+  //           ],
+  //         ),
+  //       ),
+  //     );
+  //   }
+  //
+  //   return _buildSettingsCard(
+  //     child: SwitchListTile(
+  //       title: Text(
+  //         _getBiometricLabel(),
+  //         style: kAppTextStyle(
+  //           fontSize: 16,
+  //           fontWeight: FontWeight.w500,
+  //           color: AppColors.getPrimaryTextColor(context),
+  //         ),
+  //       ),
+  //       subtitle: Text(
+  //         _getBiometricDescription(),
+  //         style: kAppTextStyle(
+  //           fontSize: 14,
+  //           color: AppColors.getSecondaryTextColor(context),
+  //         ),
+  //       ),
+  //       value: _isBiometricEnabled,
+  //       onChanged: _isUpdating ? null : _toggleBiometric,
+  //       activeColor: AppColors.primary,
+  //       secondary:
+  //           _isUpdating
+  //               ? const SizedBox(
+  //                 width: 20,
+  //                 height: 20,
+  //                 child: CircularProgressIndicator(strokeWidth: 2),
+  //               )
+  //               : Icon(
+  //                 _biometricType == BiometricType.face
+  //                     ? Icons.face
+  //                     : Icons.fingerprint,
+  //                 color: AppColors.primary,
+  //               ),
+  //     ),
+  //   );
+  // }
+
+  Widget _buildChangePasswordTile() {
+    return _buildSettingsCard(
+      child: ListTile(
+        leading: Icon(
+          Icons.lock_outline,
+          color: AppColors.getPrimaryTextColor(context),
+        ),
+        title: Text(
+          'profile.change_password'.tr(),
+          style: kAppTextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w500,
+            color: AppColors.getPrimaryTextColor(context),
+          ),
+        ),
+        subtitle: Text(
+          'profile.update_your_account_password'.tr(),
+          style: kAppTextStyle(
+            fontSize: 14,
+            color: AppColors.getSecondaryTextColor(context),
+          ),
+        ),
+        trailing: Icon(
+          Icons.arrow_forward_ios,
+          size: 16,
+          color: AppColors.getSecondaryTextColor(context),
+        ),
+        onTap: _showChangePasswordDialog,
+      ),
+    );
   }
 
   @override
@@ -226,198 +389,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body:
           _isLoading
               ? const Center(child: CircularProgressIndicator())
-              : SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Security Section
-                    Text(
-                      'profile.security'.tr(),
-                      style: kAppTextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.getPrimaryTextColor(context),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
+              : RefreshIndicator(
+                onRefresh: _loadBiometricSettings,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 12),
+                      // Security Section
+                      // _buildSectionTitle('profile.security'.tr()),
 
-                    // Biometric Authentication Toggle
-                    if (_isBiometricAvailable)
-                      Container(
-                        decoration: BoxDecoration(
-                          color: AppColors.getSurfaceColor(context),
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.05),
-                              blurRadius: 10,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: SwitchListTile(
-                          title: Text(
-                            _getBiometricLabel(),
-                            style: kAppTextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w500,
-                              color: AppColors.getPrimaryTextColor(context),
-                            ),
-                          ),
-                          subtitle: Text(
-                            _getBiometricDescription(),
-                            style: kAppTextStyle(
-                              fontSize: 14,
-                              color: AppColors.getSecondaryTextColor(context),
-                            ),
-                          ),
-                          value: _isBiometricEnabled,
-                          onChanged: _isUpdating ? null : _toggleBiometric,
-                          activeColor: AppColors.primary,
-                          secondary:
-                              _isUpdating
-                                  ? const SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                  : null,
-                        ),
-                      )
-                    else
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: AppColors.getSurfaceColor(context),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: AppColors.getSecondaryTextColor(
-                              context,
-                            ).withValues(alpha: 0.2),
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  Icons.info_outline,
-                                  color: AppColors.getSecondaryTextColor(
-                                    context,
-                                  ),
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  'profile.biometric_not_available'.tr(),
-                                  style: kAppTextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w500,
-                                    color: AppColors.getPrimaryTextColor(
-                                      context,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'profile.biometric_not_available_description'
-                                  .tr(),
-                              style: kAppTextStyle(
-                                fontSize: 14,
-                                color: AppColors.getSecondaryTextColor(context),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      // Biometric Authentication Toggle
+                      // _buildBiometricToggle(),
 
-                    const SizedBox(height: 16),
+                      // Change Password Button
+                      _buildChangePasswordTile(),
 
-                    // Change Password Button
-                    Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.getSurfaceColor(context),
-                        borderRadius: BorderRadius.circular(12),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.05),
-                            blurRadius: 10,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: ListTile(
-                        leading: Icon(
-                          Icons.lock_outline,
-                          color: AppColors.getPrimaryTextColor(context),
-                        ),
-                        title: Text(
-                          'profile.change_password'.tr(),
-                          style: kAppTextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.getPrimaryTextColor(context),
-                          ),
-                        ),
-                        subtitle: Text(
-                          'profile.update_your_account_password'.tr(),
-                          style: kAppTextStyle(
-                            fontSize: 14,
-                            color: AppColors.getSecondaryTextColor(context),
-                          ),
-                        ),
-                        trailing: Icon(
-                          Icons.arrow_forward_ios,
-                          size: 16,
-                          color: AppColors.getSecondaryTextColor(context),
-                        ),
-                        onTap: () {
-                          showDialog(
-                            context: context,
-                            builder: (context) => const ChangePasswordDialog(),
-                          );
-                        },
-                      ),
-                    ),
+                      const SizedBox(height: 8),
 
-                    const SizedBox(height: 24),
-
-                    // Additional security info
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(
-                            Icons.security,
-                            color: AppColors.primary,
-                            size: 24,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              'profile.biometric_security_info'.tr(),
-                              style: kAppTextStyle(
-                                fontSize: 14,
-                                color: AppColors.getPrimaryTextColor(context),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                      // Security Info
+                      // Container(
+                      //   width: double.infinity,
+                      //   padding: const EdgeInsets.all(16),
+                      //   decoration: BoxDecoration(
+                      //     color: AppColors.primary.withOpacity(0.1),
+                      //     borderRadius: BorderRadius.circular(12),
+                      //   ),
+                      //   child: Row(
+                      //     children: [
+                      //       const Icon(
+                      //         Icons.security,
+                      //         color: AppColors.primary,
+                      //         size: 24,
+                      //       ),
+                      //       const SizedBox(width: 12),
+                      //       Expanded(
+                      //         child: Text(
+                      //           'profile.security_info'.tr(),
+                      //           style: kAppTextStyle(
+                      //             fontSize: 14,
+                      //             color: AppColors.getPrimaryTextColor(context),
+                      //           ),
+                      //         ),
+                      //       ),
+                      //     ],
+                      //   ),
+                      // ),
+                    ],
+                  ),
                 ),
               ),
     );

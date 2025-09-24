@@ -10,6 +10,7 @@ import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/view/screen/product_detail_screen.dart';
 
 import '../../service/product_service.dart';
+import '../../utils/app_network_image.dart';
 
 class OrderDetailScreen extends StatefulWidget {
   final Order order;
@@ -355,14 +356,16 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           colors: [
-                            statusColor.withOpacity(.1),
-                            statusColor.withOpacity(.05),
+                            statusColor.withValues(alpha: .1),
+                            statusColor.withValues(alpha: .05),
                           ],
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                         ),
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: statusColor.withOpacity(.3)),
+                        border: Border.all(
+                          color: statusColor.withValues(alpha: .3),
+                        ),
                       ),
                       child: Row(
                         children: [
@@ -444,11 +447,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                             ),
                             icon: Icons.calendar_today,
                           ),
-                          _buildInfoRow(
-                            'orders.tax_amount_label'.tr(),
-                            taxFormatted,
-                            icon: Icons.account_balance,
-                          ),
+                          // _buildInfoRow(
+                          //   'orders.tax_amount_label'.tr(),
+                          //   taxFormatted,
+                          //   icon: Icons.account_balance,
+                          // ),
                           _buildInfoRow(
                             'orders.shipping_amount_label'.tr(),
                             shippingAmountFormatted,
@@ -569,7 +572,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-            color: AppColors.getSkeletonColor(context).withOpacity(.1),
+            color: AppColors.getSkeletonColor(context).withValues(alpha: .1),
             spreadRadius: 1,
             blurRadius: 8,
             offset: const Offset(0, 2),
@@ -582,7 +585,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppColors.primary.withOpacity(.1),
+              color: AppColors.primary.withValues(alpha: .1),
               borderRadius: const BorderRadius.only(
                 topLeft: Radius.circular(12),
                 topRight: Radius.circular(12),
@@ -715,7 +718,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                   borderRadius: BorderRadius.circular(8),
                   child:
                       imageUrl.isNotEmpty
-                          ? Image.network(
+                          ? AppNetworkImage(
                             imageUrl,
                             fit: BoxFit.cover,
                             errorBuilder: (_, __, ___) => _imgFallback(context),
@@ -747,7 +750,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                           size: 14,
                           color: AppColors.getSecondaryTextColor(
                             context,
-                          ).withOpacity(.6),
+                          ).withValues(alpha: .6),
                         ),
                       ],
                     ),
@@ -761,7 +764,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         decoration: BoxDecoration(
                           color:
                               Theme.of(context).brightness == Brightness.dark
-                                  ? Colors.blue[900]!.withOpacity(.2)
+                                  ? Colors.blue[900]!.withValues(alpha: .2)
                                   : Colors.blue[50],
                           borderRadius: BorderRadius.circular(6),
                         ),
@@ -802,7 +805,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.primary.withOpacity(.1),
+                        color: AppColors.primary.withValues(alpha: .1),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Row(

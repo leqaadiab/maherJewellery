@@ -5,6 +5,8 @@ import 'package:martfury/src/service/compare_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
 
+import '../../utils/app_network_image.dart';
+
 class CompareScreen extends StatefulWidget {
   const CompareScreen({super.key});
 
@@ -537,7 +539,7 @@ class _CompareScreenState extends State<CompareScreen> {
                                                 ),
                                               ),
                                               clipBehavior: Clip.antiAlias,
-                                              child: Image.network(
+                                              child: AppNetworkImage(
                                                 product['image_url'] ?? '',
                                                 fit: BoxFit.cover,
                                                 errorBuilder:

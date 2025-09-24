@@ -1,4 +1,3 @@
-// lib/src/view/screen/search_screen.dart
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -139,11 +138,10 @@ class _SearchScreenState extends State<SearchScreen> {
     if (mounted) setState(() => _isLoading = true);
 
     try {
-      // يطابق الموقع: POST /api/products/search?limit=10&page=1  مع body { "name": query }
       final res = await _productService.searchDashboardProducts(
         filter: {'name': query},
         page: 1,
-        limit: 10,
+        limit: 12,
       );
 
       final List<Product> items = List<Product>.from(res['data'] as List);
@@ -368,12 +366,11 @@ class _SearchScreenState extends State<SearchScreen> {
 
               return ProductCard(
                 imageUrl: product.getThumbnailUrl(),
-                title: product.name,
+                title: product.nameFor(context.locale),
                 price: product.price,
                 originalPrice: product.originalPrice ?? 0,
                 priceFormatted: product.priceFormatted,
                 originalPriceFormatted: product.originalPriceFormatted,
-                // لا نعرض صف النجوم لو القيمة غير متاحة
                 rating:
                     ratingAvgFromCache ??
                     (product.reviewsAvg! > 0 ? product.reviewsAvg : null),
@@ -382,7 +379,6 @@ class _SearchScreenState extends State<SearchScreen> {
                     (product.reviewsCount > 0 ? product.reviewsCount : null),
                 seller: product.store?.name,
                 onTap: () async {
-                  // افتح التفاصيل
                   final result = await Navigator.push(
                     context,
                     MaterialPageRoute(

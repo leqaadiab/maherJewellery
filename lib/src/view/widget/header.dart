@@ -11,9 +11,7 @@ import 'package:martfury/src/service/token_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/view/screen/cart_screen.dart';
-import 'package:martfury/src/view/screen/notification_screen.dart';
 import 'package:martfury/src/view/screen/search_screen.dart';
-import 'package:martfury/src/view/screen/sign_in_screen.dart';
 
 class Header extends StatefulWidget {
   final bool isCollapsed;
@@ -154,108 +152,108 @@ class _HeaderState extends State<Header> {
                       ],
                     ),
                     // Notification bell icon with badge
-                    Stack(
-                      children: [
-                        IconButton(
-                          icon: SvgPicture.asset(
-                            'assets/images/icons/bell-solid.svg',
-                            width: 30,
-                            height: 30,
-                            colorFilter: const ColorFilter.mode(
-                              Colors.black,
-                              BlendMode.srcIn,
-                            ),
-                          ),
-                          onPressed: () async {
-                            // Check if user is logged in
-                            final token = await TokenService.getToken();
-                            if (token != null) {
-                              // User is logged in, navigate to notifications
-                              if (context.mounted) {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder:
-                                        (context) => const NotificationScreen(),
-                                  ),
-                                );
-                              }
-                            } else {
-                              // User is not logged in, navigate to sign in
-                              if (context.mounted) {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => const SignInScreen(),
-                                  ),
-                                ).then((_) async {
-                                  // Refresh login status
-                                  await _checkLoginStatus();
-                                  // Re-initialize notification controller if needed
-                                  if (_isLoggedIn) {
-                                    _notificationController
-                                        .checkAuthAndLoadData();
-                                  }
-                                  // Check if user logged in after returning
-                                  final newToken =
-                                      await TokenService.getToken();
-                                  if (newToken != null && context.mounted) {
-                                    // User logged in, now navigate to notifications
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder:
-                                            (context) =>
-                                                const NotificationScreen(),
-                                      ),
-                                    );
-                                  }
-                                });
-                              }
-                            }
-                          },
-                        ),
-                        if (_isLoggedIn)
-                          Obx(() {
-                            final unreadCount =
-                                _notificationController
-                                    .notificationStats
-                                    .value
-                                    ?.unread ??
-                                0;
-                            if (unreadCount > 0) {
-                              return Positioned(
-                                right: isRtl ? null : 6,
-                                left: isRtl ? 6 : null,
-                                top: 6,
-                                child: Container(
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: const BoxDecoration(
-                                    color: Colors.red,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  constraints: const BoxConstraints(
-                                    minWidth: 18,
-                                    minHeight: 18,
-                                  ),
-                                  child: Text(
-                                    unreadCount > 99
-                                        ? '99+'
-                                        : unreadCount.toString(),
-                                    style: kAppTextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              );
-                            }
-                            return const SizedBox.shrink();
-                          }),
-                      ],
-                    ),
+                    // Stack(
+                    //   children: [
+                    //     IconButton(
+                    //       icon: SvgPicture.asset(
+                    //         'assets/images/icons/bell-solid.svg',
+                    //         width: 30,
+                    //         height: 30,
+                    //         colorFilter: const ColorFilter.mode(
+                    //           Colors.black,
+                    //           BlendMode.srcIn,
+                    //         ),
+                    //       ),
+                    //       onPressed: () async {
+                    //         // Check if user is logged in
+                    //         final token = await TokenService.getToken();
+                    //         if (token != null) {
+                    //           // User is logged in, navigate to notifications
+                    //           if (context.mounted) {
+                    //             Navigator.push(
+                    //               context,
+                    //               MaterialPageRoute(
+                    //                 builder:
+                    //                     (context) => const NotificationScreen(),
+                    //               ),
+                    //             );
+                    //           }
+                    //         } else {
+                    //           // User is not logged in, navigate to sign in
+                    //           if (context.mounted) {
+                    //             Navigator.push(
+                    //               context,
+                    //               MaterialPageRoute(
+                    //                 builder: (context) => const SignInScreen(),
+                    //               ),
+                    //             ).then((_) async {
+                    //               // Refresh login status
+                    //               await _checkLoginStatus();
+                    //               // Re-initialize notification controller if needed
+                    //               if (_isLoggedIn) {
+                    //                 _notificationController
+                    //                     .checkAuthAndLoadData();
+                    //               }
+                    //               // Check if user logged in after returning
+                    //               final newToken =
+                    //                   await TokenService.getToken();
+                    //               if (newToken != null && context.mounted) {
+                    //                 // User logged in, now navigate to notifications
+                    //                 Navigator.push(
+                    //                   context,
+                    //                   MaterialPageRoute(
+                    //                     builder:
+                    //                         (context) =>
+                    //                             const NotificationScreen(),
+                    //                   ),
+                    //                 );
+                    //               }
+                    //             });
+                    //           }
+                    //         }
+                    //       },
+                    //     ),
+                    //     if (_isLoggedIn)
+                    //       Obx(() {
+                    //         final unreadCount =
+                    //             _notificationController
+                    //                 .notificationStats
+                    //                 .value
+                    //                 ?.unread ??
+                    //             0;
+                    //         if (unreadCount > 0) {
+                    //           return Positioned(
+                    //             right: isRtl ? null : 6,
+                    //             left: isRtl ? 6 : null,
+                    //             top: 6,
+                    //             child: Container(
+                    //               padding: const EdgeInsets.all(4),
+                    //               decoration: const BoxDecoration(
+                    //                 color: Colors.red,
+                    //                 shape: BoxShape.circle,
+                    //               ),
+                    //               constraints: const BoxConstraints(
+                    //                 minWidth: 18,
+                    //                 minHeight: 18,
+                    //               ),
+                    //               child: Text(
+                    //                 unreadCount > 99
+                    //                     ? '99+'
+                    //                     : unreadCount.toString(),
+                    //                 style: kAppTextStyle(
+                    //                   fontSize: 10,
+                    //                   fontWeight: FontWeight.bold,
+                    //                   color: Colors.white,
+                    //                 ),
+                    //                 textAlign: TextAlign.center,
+                    //               ),
+                    //             ),
+                    //           );
+                    //         }
+                    //         return const SizedBox.shrink();
+                    //       }),
+                    //   ],
+                    // ),
                   ],
                 ),
               ],

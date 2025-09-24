@@ -22,7 +22,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   bool _isLoading = true;
   String? _error;
   String _selectedFilter = 'all';
-  String _selectedSort = 'newest';
+  final String _selectedSort = 'newest';
 
   @override
   void initState() {

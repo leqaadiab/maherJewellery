@@ -11,6 +11,8 @@ import 'package:martfury/src/view/screen/main_screen.dart';
 import 'package:martfury/src/view/screen/product_screen.dart';
 import 'package:martfury/src/view/screen/search_screen.dart';
 
+import '../../utils/app_network_image.dart';
+
 class CategoryScreen extends StatefulWidget {
   const CategoryScreen({super.key});
 
@@ -451,7 +453,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                   if (category.imageWithSizes != null)
                                     ClipRRect(
                                       borderRadius: BorderRadius.circular(8),
-                                      child: Image.network(
+                                      child: AppNetworkImage(
                                         category.imageWithSizes!.thumb,
                                         width: 48,
                                         height: 48,
@@ -482,7 +484,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                     ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    category.name,
+                                    category.nameFor(context.locale),
                                     style: kAppTextStyle(
                                       fontSize: 12,
                                       fontWeight:
@@ -540,7 +542,9 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                       MainAxisAlignment.spaceBetween,
                                   children: [
                                     Text(
-                                      _parentCategories[_selectedIndex].name,
+                                      _parentCategories[_selectedIndex].nameFor(
+                                        context.locale,
+                                      ),
                                       style: kAppTextStyle(
                                         fontSize: 18,
                                         fontWeight: FontWeight.bold,
@@ -586,9 +590,10 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                             (context) => MainScreen(
                                               initialIndex: 2,
                                               productScreen: ProductScreen(
-                                                // 👇 الإبن + parentSlug للاحتياط
                                                 categorySlug: category.slug,
-                                                categoryName: category.name,
+                                                categoryName: category.nameFor(
+                                                  context.locale,
+                                                ),
                                                 parentSlug: parent.slug, // NEW
                                               ),
                                             ),
@@ -611,7 +616,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                             borderRadius: BorderRadius.circular(
                                               8,
                                             ),
-                                            child: Image.network(
+                                            child: AppNetworkImage(
                                               category.imageWithSizes!.small,
                                               width: 80,
                                               height: 80,
@@ -667,7 +672,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                             horizontal: 8,
                                           ),
                                           child: Text(
-                                            category.name,
+                                            category.nameFor(context.locale),
                                             style: kAppTextStyle(
                                               fontSize: 14,
                                               fontWeight: FontWeight.w500,

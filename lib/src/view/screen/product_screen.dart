@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:martfury/src/model/product.dart';
 import 'package:martfury/src/service/cart_service.dart';
@@ -13,18 +14,18 @@ import 'package:martfury/src/view/screen/cart_screen.dart';
 import 'package:martfury/src/view/screen/filter_screen.dart';
 import 'package:martfury/src/view/screen/main_screen.dart';
 import 'package:martfury/src/view/screen/product_detail_screen.dart';
-import 'package:martfury/src/view/widget/product_card.dart';
+import 'package:martfury/src/view/screen/search_screen.dart';
+
+import '../../utils/app_network_image.dart';
 
 class ProductScreen extends StatefulWidget {
   final int? categoryId;
   final int? brandId;
-
   final String? categoryName;
   final String? brandName;
-
-  /// لما نفتح من شاشة التصنيفات الجديدة
   final String? categorySlug;
   final String? parentSlug;
+  final Map<String, dynamic>? initialFilters; // إضافة هذا
 
   const ProductScreen({
     super.key,
@@ -34,19 +35,21 @@ class ProductScreen extends StatefulWidget {
     this.brandName,
     this.categorySlug,
     this.parentSlug,
+    this.initialFilters,
   });
 
   @override
   State<ProductScreen> createState() => _ProductScreenState();
 }
 
-class _ProductScreenState extends State<ProductScreen> {
-  final Map<String, String> _sortOptions = {
-    'default_sorting': 'explorer.default_sorting'.tr(),
-    'price_asc': 'explorer.price_asc'.tr(),
-    'price_desc': 'explorer.price_desc'.tr(),
-    'date_desc': 'explorer.date_desc'.tr(),
-    'date_asc': 'explorer.date_asc'.tr(),
+class _ProductScreenState extends State<ProductScreen>
+    with TickerProviderStateMixin {
+  Map<String, String> get _sortOptions => {
+    'default_sorting': tr('explorer.default_sorting'),
+    'price_asc': tr('explorer.price_asc'),
+    'price_desc': tr('explorer.price_desc'),
+    'date_desc': tr('explorer.date_desc'),
+    'date_asc': tr('explorer.date_asc'),
   };
 
   bool _isGridView = true;
@@ -54,33 +57,59 @@ class _ProductScreenState extends State<ProductScreen> {
   bool _isLoading = true;
   bool _isLoadingMore = false;
   String? _error;
+  bool _sortingFailed = false; // Track if sorting is causing issues
 
   final ProductService _productService = ProductService();
-
   List<Product> _products = [];
-
-  /// نجمع فيها كل الفلاتر المفعلة (min/max price, brands, tags, colorId, stones, ...)
   Map<String, dynamic> _filterParams = {};
   String? _title;
 
   int _totalProducts = 0;
   int _cartCount = 0;
   StreamSubscription<int>? _cartCountSubscription;
-
   int _currentPage = 1;
   int _lastPage = 1;
 
   final ScrollController _scrollController = ScrollController();
-
-  // ======= Ratings cache (avg & count) =======
   final Map<int, double> _ratingAvg = {};
   final Map<int, int> _ratingCount = {};
+
+  // Animation controllers
+  late AnimationController _filterAnimationController;
+  late AnimationController _viewToggleController;
+  late Animation<double> _filterSlideAnimation;
+  late Animation<double> _viewToggleAnimation;
+
+  bool _showSearchBar = false;
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
 
   @override
   void initState() {
     super.initState();
+    if (widget.initialFilters != null) {
+      _filterParams = Map<String, dynamic>.from(widget.initialFilters!);
+    }
+    _filterAnimationController = AnimationController(
+      duration: const Duration(milliseconds: 300),
+      vsync: this,
+    );
+    _viewToggleController = AnimationController(
+      duration: const Duration(milliseconds: 200),
+      vsync: this,
+    );
 
-    // لو بنفلتر بالـ id (النظام القديم)
+    _filterSlideAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _filterAnimationController,
+        curve: Curves.easeOutBack,
+      ),
+    );
+
+    _viewToggleAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _viewToggleController, curve: Curves.elasticOut),
+    );
+
     if (widget.categoryId != null) {
       _filterParams['categories'] = [widget.categoryId];
     }
@@ -90,16 +119,24 @@ class _ProductScreenState extends State<ProductScreen> {
 
     _title = widget.categoryName ?? 'explorer.title'.tr();
 
-    _fetchProducts(); // أول تحميل
+    _fetchProducts();
     _loadCartCount();
     _setupCartCountListener();
     _setupScrollListener();
+
+    // Start animations
+    _filterAnimationController.forward();
+    _viewToggleController.forward();
   }
 
   @override
   void dispose() {
+    _filterAnimationController.dispose();
+    _viewToggleController.dispose();
     _cartCountSubscription?.cancel();
     _scrollController.dispose();
+    _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -125,7 +162,6 @@ class _ProductScreenState extends State<ProductScreen> {
     });
   }
 
-  // ======= Hydrate ratings for a batch of products =======
   Future<void> _hydrateRatingsFor(List<Product> products) async {
     final futures = <Future>[];
     for (final p in products) {
@@ -142,13 +178,19 @@ class _ProductScreenState extends State<ProductScreen> {
       }
 
       futures.add(
-        _productService.getRatingForProductCached(id).then((r) {
-          if (!mounted || r == null) return;
-          setState(() {
-            _ratingAvg[id] = (r['avg'] as num).toDouble();
-            _ratingCount[id] = (r['count'] as num).toInt();
-          });
-        }),
+        _productService
+            .getRatingForProductCached(id)
+            .then((r) {
+              if (!mounted || r == null) return;
+              setState(() {
+                _ratingAvg[id] = (r['avg'] as num).toDouble();
+                _ratingCount[id] = (r['count'] as num).toInt();
+              });
+            })
+            .catchError((e) {
+              // Silently handle rating fetch errors
+              debugPrint('Failed to fetch rating for product $id: $e');
+            }),
       );
     }
     if (futures.isNotEmpty) {
@@ -156,42 +198,44 @@ class _ProductScreenState extends State<ProductScreen> {
     }
   }
 
+  // Enhanced fetch products with robust error handling
   Future<void> _fetchProducts({bool reset = true}) async {
-    // ---- helpers (local) ----
     int? pInt(dynamic v) => v is int ? v : int.tryParse('$v');
     double? pDouble(dynamic v) =>
         v is num ? v.toDouble() : double.tryParse('$v');
 
-    // map _sortBy -> (sortCol, sortType) + order (لـ /search)
     String? sortCol;
     String? sortType;
-    String? orderForSearch; // يُمرّر كما هو للـ /search
+    String? orderForSearch;
 
-    switch (_sortBy) {
-      case 'date_desc':
-        sortCol = 'createdAt';
-        sortType = 'DESC';
-        orderForSearch = 'date_desc';
-        break;
-      case 'date_asc':
-        sortCol = 'createdAt';
-        sortType = 'ASC';
-        orderForSearch = 'date_asc';
-        break;
-      case 'price_asc':
-        sortCol = 'price';
-        sortType = 'ASC';
-        orderForSearch = 'price_asc';
-        break;
-      case 'price_desc':
-        sortCol = 'price';
-        sortType = 'DESC';
-        orderForSearch = 'price_desc';
-        break;
-      default:
-        sortCol = null;
-        sortType = null;
-        orderForSearch = null;
+    // Only apply sorting if it hasn't failed before
+    if (!_sortingFailed) {
+      switch (_sortBy) {
+        case 'date_desc':
+          sortCol = 'createdAt';
+          sortType = 'DESC';
+          orderForSearch = 'date_desc';
+          break;
+        case 'date_asc':
+          sortCol = 'createdAt';
+          sortType = 'ASC';
+          orderForSearch = 'date_asc';
+          break;
+        case 'price_asc':
+          sortCol = 'price';
+          sortType = 'ASC';
+          orderForSearch = 'price_asc';
+          break;
+        case 'price_desc':
+          sortCol = 'price';
+          sortType = 'DESC';
+          orderForSearch = 'price_desc';
+          break;
+        default:
+          sortCol = null;
+          sortType = null;
+          orderForSearch = null;
+      }
     }
 
     try {
@@ -203,7 +247,6 @@ class _ProductScreenState extends State<ProductScreen> {
         });
       }
 
-      // read filter values (color / stone / price)
       final int? colorId = pInt(
         _filterParams['colorId'] ?? _filterParams['colorsId'],
       );
@@ -217,19 +260,13 @@ class _ProductScreenState extends State<ProductScreen> {
         _filterParams['max_price'] ?? _filterParams['maxPrice'],
       );
 
-      // هل عندنا فلاتر محلية (اللي الـ /search مش بيدعمها)؟
       final bool hasLocalOnlyFilters =
           (stoneId != null) || (minPrice != null) || (maxPrice != null);
 
       Map<String, dynamic> response;
 
       if (widget.categorySlug != null && widget.categorySlug!.isNotEmpty) {
-        // شاشة فئة (زي الموقع) — السيرفر بيدعم color/stone/price + sortCol/sortType
-        response = await _productService.getProductsByCategorySlug(
-          slug: widget.categorySlug!,
-          parentSlug: widget.parentSlug,
-          page: _currentPage,
-          limit: 12,
+        response = await _fetchByCategorySlug(
           colorId: colorId,
           stoneId: stoneId,
           minPrice: minPrice,
@@ -238,93 +275,297 @@ class _ProductScreenState extends State<ProductScreen> {
           sortType: sortType,
         );
       } else {
-        // شاشة الاستكشاف العامة
         if (!hasLocalOnlyFilters) {
-          // مفيش فلاتر محلية → استخدم الـ /search مباشرة
-          // ونمرر order زي ما هو علشان الـ total يطلع كامل (1172)
-          response = await _productService.searchDashboardProducts(
-            filter: _filterParams,
-            order: orderForSearch == 'default_sorting' ? null : orderForSearch,
-            page: _currentPage,
-            // خليه 24/36/48 حسب ما تحب في الشبكة
-            limit: 24,
+          response = await _fetchBySearch(
+            orderForSearch:
+                orderForSearch == 'default_sorting' ? null : orderForSearch,
           );
         } else {
-          // في فلاتر محلية (stones/min/max) → فلترة محلية
-          // هنشيل الفلاتر دي من النداء ونعملها محليًا
-          final Map<String, dynamic> safeFilter =
-              Map<String, dynamic>.from(_filterParams)
-                ..remove('min_price')
-                ..remove('max_price')
-                ..remove('minPrice')
-                ..remove('maxPrice')
-                ..remove('stoneId')
-                ..remove('stones');
-
-          // لو الـ /search مش بيدعم اللون، ممكن تشيل السطور دي:
-          // ..remove('colorId')
-          // ..remove('colorsId');
-
-          response = await _productService
-              .searchDashboardProductsClientFiltered(
-                page: _currentPage,
-                perPage: 24,
-                safeFilter: safeFilter,
-                colorId: colorId,
-                stoneId: stoneId,
-                minPrice: minPrice,
-                maxPrice: maxPrice,
-                sortCol: sortCol,
-                sortType: sortType,
-              );
+          response = await _fetchWithClientFiltering(
+            colorId: colorId,
+            stoneId: stoneId,
+            minPrice: minPrice,
+            maxPrice: maxPrice,
+            sortCol: sortCol,
+            sortType: sortType,
+          );
         }
       }
 
-      // ---- normalize & update UI ----
-      final List<Product> products = List<Product>.from(
-        (response['data'] as List),
-      );
-      final meta = Map<String, dynamic>.from(
-        response['meta'] ?? response['pagination'] ?? const {},
-      );
-
-      final int totalProducts =
-          (meta['total'] ?? meta['totalItems'] ?? products.length) as int? ??
-          products.length;
-      final int lastPage =
-          (meta['last_page'] ?? meta['totalPages'] ?? 1) as int? ?? 1;
-      final int current =
-          (meta['current_page'] ?? meta['currentPage'] ?? _currentPage)
-              as int? ??
-          _currentPage;
-
-      if (mounted) {
-        setState(() {
-          if (reset) {
-            _products = products;
-          } else {
-            _products.addAll(products);
-          }
-          _totalProducts =
-              totalProducts; // هتظهر 1172 لما نستخدم /search المباشر
-          _lastPage = lastPage;
-          _isLoading = false;
-          _isLoadingMore = false;
-        });
-      }
-
-      // هيدرايت التقييمات (async)
-      // ignore: unawaited_futures
-      _hydrateRatingsFor(products);
+      _handleSuccessfulResponse(response, reset);
     } catch (e) {
+      await _handleFetchError(e, reset);
+    }
+  }
+
+  Future<Map<String, dynamic>> _fetchByCategorySlug({
+    int? colorId,
+    int? stoneId,
+    double? minPrice,
+    double? maxPrice,
+    String? sortCol,
+    String? sortType,
+  }) async {
+    try {
+      return await _productService.getProductsByCategorySlug(
+        slug: widget.categorySlug!,
+        parentSlug: widget.parentSlug,
+        page: _currentPage,
+        limit: 12,
+        colorId: colorId,
+        stoneId: stoneId,
+        minPrice: minPrice,
+        maxPrice: maxPrice,
+        sortCol: sortCol,
+        sortType: sortType,
+      );
+    } catch (e) {
+      if (e.toString().toLowerCase().contains('sort') ||
+          e.toString().contains('500') ||
+          e.toString().toLowerCase().contains('internal server error')) {
+        _sortingFailed = true;
+        if (mounted) {
+          _showSortingErrorSnackBar();
+        }
+        // Retry without sorting
+        return await _productService.getProductsByCategorySlug(
+          slug: widget.categorySlug!,
+          parentSlug: widget.parentSlug,
+          page: _currentPage,
+          limit: 12,
+          colorId: colorId,
+          stoneId: stoneId,
+          minPrice: minPrice,
+          maxPrice: maxPrice,
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _fetchBySearch({String? orderForSearch}) async {
+    try {
+      return await _productService.searchDashboardProducts(
+        filter: _filterParams,
+        order: orderForSearch,
+        page: _currentPage,
+        limit: 24,
+      );
+    } catch (e) {
+      if (e.toString().toLowerCase().contains('sort') ||
+          e.toString().toLowerCase().contains('order') ||
+          e.toString().contains('500') ||
+          e.toString().toLowerCase().contains('internal server error')) {
+        _sortingFailed = true;
+        if (mounted) {
+          _showSortingErrorSnackBar();
+        }
+        // Retry without sorting
+        return await _productService.searchDashboardProducts(
+          filter: _filterParams,
+          page: _currentPage,
+          limit: 24,
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _fetchWithClientFiltering({
+    int? colorId,
+    int? stoneId,
+    double? minPrice,
+    double? maxPrice,
+    String? sortCol,
+    String? sortType,
+  }) async {
+    final Map<String, dynamic> safeFilter =
+        Map<String, dynamic>.from(_filterParams)
+          ..remove('min_price')
+          ..remove('max_price')
+          ..remove('minPrice')
+          ..remove('maxPrice')
+          ..remove('stoneId')
+          ..remove('stones');
+
+    try {
+      return await _productService.searchDashboardProductsClientFiltered(
+        page: _currentPage,
+        perPage: 24,
+        safeFilter: safeFilter,
+        colorId: colorId,
+        stoneId: stoneId,
+        minPrice: minPrice,
+        maxPrice: maxPrice,
+        sortCol: sortCol,
+        sortType: sortType,
+      );
+    } catch (e) {
+      if (e.toString().toLowerCase().contains('sort') ||
+          e.toString().contains('500') ||
+          e.toString().toLowerCase().contains('internal server error')) {
+        _sortingFailed = true;
+        if (mounted) {
+          _showSortingErrorSnackBar();
+        }
+        // Retry without sorting
+        return await _productService.searchDashboardProductsClientFiltered(
+          page: _currentPage,
+          perPage: 24,
+          safeFilter: safeFilter,
+          colorId: colorId,
+          stoneId: stoneId,
+          minPrice: minPrice,
+          maxPrice: maxPrice,
+        );
+      }
+      rethrow;
+    }
+  }
+
+  void _handleSuccessfulResponse(Map<String, dynamic> response, bool reset) {
+    final List<Product> products = List<Product>.from(
+      (response['data'] as List),
+    );
+    final meta = Map<String, dynamic>.from(
+      response['meta'] ?? response['pagination'] ?? const {},
+    );
+
+    final int totalProducts =
+        (meta['total'] ?? meta['totalItems'] ?? products.length) as int? ??
+        products.length;
+    final int lastPage =
+        (meta['last_page'] ?? meta['totalPages'] ?? 1) as int? ?? 1;
+
+    if (mounted) {
+      setState(() {
+        if (reset) {
+          _products = products;
+        } else {
+          _products.addAll(products);
+        }
+        _totalProducts = totalProducts;
+        _lastPage = lastPage;
+        _isLoading = false;
+        _isLoadingMore = false;
+        _error = null; // Clear any previous errors
+      });
+    }
+
+    _hydrateRatingsFor(products);
+  }
+
+  Future<void> _handleFetchError(dynamic error, bool reset) async {
+    debugPrint('Product fetch error: $error');
+
+    // If it's a sorting-related error and we haven't tried without sorting yet
+    if (!_sortingFailed &&
+        (error.toString().toLowerCase().contains('sort') ||
+            error.toString().toLowerCase().contains('order') ||
+            error.toString().contains('500') ||
+            error.toString().toLowerCase().contains('internal server error'))) {
+      _sortingFailed = true;
       if (mounted) {
+        _showSortingErrorSnackBar();
+        // Reset sort to default and retry
         setState(() {
-          _error = e.toString();
-          _isLoading = false;
-          _isLoadingMore = false;
+          _sortBy = 'default_sorting';
         });
       }
+
+      // Try again without sorting
+      await _fetchProducts(reset: reset);
+      return;
     }
+
+    // For other errors or if sorting retry also failed
+    if (mounted) {
+      setState(() {
+        _error =
+            _isLoadingMore
+                ? null
+                : error.toString(); // Don't show error for load more failures
+        _isLoading = false;
+        _isLoadingMore = false;
+      });
+
+      // Show a user-friendly error message
+      _showErrorSnackBar(error);
+    }
+  }
+
+  void _showSortingErrorSnackBar() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(
+              Icons.warning_amber_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'sort_set_to_default'.tr(),
+                style: kAppTextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w500,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: Colors.orange,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        margin: const EdgeInsets.all(16),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  void _showErrorSnackBar(dynamic error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(
+              Icons.error_outline_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Failed to load products. Please try again.',
+                style: kAppTextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w500,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: AppColors.error,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        margin: const EdgeInsets.all(16),
+        duration: const Duration(seconds: 3),
+        action: SnackBarAction(
+          label: 'Retry',
+          textColor: Colors.white,
+          onPressed: () {
+            _currentPage = 1;
+            _fetchProducts();
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _loadMoreProducts() async {
@@ -387,10 +628,102 @@ class _ProductScreenState extends State<ProductScreen> {
     return active > 0;
   }
 
+  void _toggleSearch() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const SearchScreen()),
+    );
+  }
+
+  // Enhanced sort handling with error recovery
+  void _handleSortChange(String? value) {
+    if (value == null) return;
+
+    // If sorting previously failed, show warning
+    if (_sortingFailed && value != 'default_sorting') {
+      _showSortingUnavailableDialog(value);
+      return;
+    }
+
+    HapticFeedback.selectionClick();
+    setState(() => _sortBy = value);
+    _currentPage = 1;
+    _fetchProducts();
+  }
+
+  void _showSortingUnavailableDialog(String attemptedSort) {
+    showDialog(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            backgroundColor: AppColors.getCardBackgroundColor(context),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            title: Row(
+              children: [
+                const Icon(Icons.sort_rounded, color: AppColors.primary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'sorting_unAvailable'.tr(),
+                    style: kAppTextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.getPrimaryTextColor(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: Text(
+              'sort_set_to_default'.tr(),
+              style: kAppTextStyle(
+                fontSize: 14,
+                color: AppColors.getSecondaryTextColor(context),
+                height: 1.5,
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                },
+                child: Text(
+                  'OK',
+                  style: kAppTextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  // Reset sorting failure flag and try again
+                  _sortingFailed = false;
+                  setState(() => _sortBy = attemptedSort);
+                  _currentPage = 1;
+                  _fetchProducts();
+                },
+                child: Text(
+                  'common.retry'.tr(),
+                  style: kAppTextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isRtl = Directionality.of(context) == ui.TextDirection.rtl;
-
     final bool showBack =
         widget.categoryId != null ||
         widget.brandId != null ||
@@ -398,520 +731,833 @@ class _ProductScreenState extends State<ProductScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.getBackgroundColor(context),
-      appBar: AppBar(
-        backgroundColor: AppColors.primary,
-        elevation: 0,
-        automaticallyImplyLeading: false,
-        leading:
-            showBack
-                ? IconButton(
-                  icon: const Icon(
-                    Icons.arrow_back_ios_new,
-                    color: Colors.black,
-                  ),
-                  onPressed: () {
-                    if (Navigator.canPop(context)) {
-                      Navigator.pop(context);
-                    } else {
-                      Navigator.pushReplacement(
-                        context,
-                        MaterialPageRoute(
-                          builder:
-                              (context) => const MainScreen(initialIndex: 0),
-                        ),
-                      );
-                    }
-                  },
-                )
-                : null,
-        title: Text(
-          widget.categoryName ?? 'explorer.title'.tr(),
-          style: kAppTextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: Colors.black,
-          ),
-        ),
-        actions: [
-          // Cart
-          Stack(
-            children: [
-              IconButton(
-                icon: SvgPicture.asset(
-                  'assets/images/icons/cart.svg',
-                  width: 24,
-                  height: 24,
-                  colorFilter: const ColorFilter.mode(
-                    Colors.black,
-                    BlendMode.srcIn,
-                  ),
+      body: CustomScrollView(
+        controller: _scrollController,
+        slivers: [
+          // Modern App Bar
+          SliverAppBar(
+            expandedHeight: 80,
+            floating: false,
+            pinned: true,
+            snap: false,
+            elevation: 0,
+            automaticallyImplyLeading: false,
+            backgroundColor: Colors.transparent,
+            flexibleSpace: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    AppColors.primary,
+                    AppColors.primary.withValues(alpha: 0.8),
+                  ],
                 ),
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (context) => const CartScreen()),
-                  );
-                },
               ),
-              if (_cartCount > 0)
-                Positioned(
-                  right: isRtl ? null : 6,
-                  left: isRtl ? 6 : null,
-                  top: 6,
+              child: ClipRRect(
+                child: BackdropFilter(
+                  filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                   child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
-                      color: Colors.black,
-                      shape: BoxShape.circle,
-                    ),
-                    constraints: const BoxConstraints(
-                      minWidth: 18,
-                      minHeight: 18,
-                    ),
-                    child: Text(
-                      _cartCount.toString(),
-                      style: kAppTextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                      textAlign: TextAlign.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.1),
                     ),
                   ),
                 ),
-            ],
-          ),
-          // Bell
-          IconButton(
-            icon: SvgPicture.asset(
-              'assets/images/icons/bell-solid.svg',
-              width: 24,
-              height: 24,
-              colorFilter: const ColorFilter.mode(
-                Colors.black,
-                BlendMode.srcIn,
               ),
             ),
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Notifications feature coming soon!',
-                    style: kAppTextStyle(),
-                  ),
-                ),
-              );
-            },
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: Column(
-        children: [
-          // Filter & Sort bar
-          Container(
-            padding: const EdgeInsets.all(16),
-            color: AppColors.getSurfaceColor(context),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    // Filter button
-                    Container(
-                      height: 44,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+            leading:
+                showBack
+                    ? Container(
+                      margin: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: Colors.white.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: Colors.grey.shade300,
-                          width: 1,
+                          color: Colors.white.withValues(alpha: 0.3),
                         ),
                       ),
-                      child: InkWell(
-                        onTap: () async {
-                          final categoryId =
-                              _filterParams['categories'] != null
-                                  ? int.tryParse(
-                                    _filterParams['categories'][0].toString(),
-                                  )
-                                  : widget.categoryId;
-
-                          final filterParams = await Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder:
-                                  (context) => FilterScreen(
-                                    categoryId: categoryId,
-                                    brandId: widget.brandId,
-                                  ),
-                            ),
-                          );
-
-                          if (filterParams != null) {
-                            setState(() {
-                              _filterParams = filterParams;
-                              _title = 'explorer.title'.tr();
-                            });
-                            _currentPage = 1;
-                            _fetchProducts();
+                      child: IconButton(
+                        icon: const Icon(
+                          Icons.arrow_back_ios_new_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          if (Navigator.canPop(context)) {
+                            Navigator.pop(context);
+                          } else {
+                            Navigator.pushReplacement(
+                              context,
+                              MaterialPageRoute(
+                                builder:
+                                    (context) =>
+                                        const MainScreen(initialIndex: 0),
+                              ),
+                            );
                           }
                         },
-                        borderRadius: BorderRadius.circular(12),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SvgPicture.asset(
-                              'assets/images/icons/filter-solid.svg',
-                              width: 16,
-                              height: 16,
-                              colorFilter: ColorFilter.mode(
-                                Colors.grey.shade600,
-                                BlendMode.srcIn,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Filter',
-                              style: kAppTextStyle(
-                                fontSize: 14,
-                                color: Colors.grey.shade700,
-                                fontWeight: FontWeight.w500,
-                                height: 1.0,
-                              ),
-                            ),
-                          ],
-                        ),
                       ),
+                    )
+                    : null,
+            title: Text(
+              widget.categoryName ?? 'explorer.title'.tr(),
+              style: kAppTextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: AppColors.getPrimaryTextColor(context),
+              ),
+            ),
+            actions: [
+              // Search button
+              GestureDetector(
+                onTap: _toggleSearch,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.3),
                     ),
-                    const SizedBox(width: 16),
-
-                    // Sort dropdown
-                    Expanded(
-                      child: Container(
-                        height: 44,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: Colors.grey.shade300,
-                            width: 1,
-                          ),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                            value: _sortBy,
-                            isExpanded: true,
-                            isDense: true,
-                            icon: Icon(
-                              Icons.keyboard_arrow_down,
-                              size: 20,
-                              color: Colors.grey.shade600,
-                            ),
-                            items:
-                                _sortOptions.entries.map((entry) {
-                                  return DropdownMenuItem<String>(
-                                    value: entry.key,
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text(
-                                        '${entry.value}',
-                                        style: kAppTextStyle(
-                                          fontSize: 14,
-                                          color: Colors.grey.shade700,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  );
-                                }).toList(),
-                            onChanged: (String? v) {
-                              if (v == null) return;
-                              setState(() => _sortBy = v);
-                              _currentPage = 1;
-                              _fetchProducts();
-                            },
-                            selectedItemBuilder: (BuildContext context) {
-                              return _sortOptions.entries.map((entry) {
-                                return Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    '${entry.value}',
-                                    style: kAppTextStyle(
-                                      fontSize: 14,
-                                      color: Colors.grey.shade700,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                );
-                              }).toList();
-                            },
-                          ),
-                        ),
-                      ),
+                  ),
+                  child: IconButton(
+                    icon: const Icon(
+                      Icons.search,
+                      color: Colors.white,
+                      size: 22,
                     ),
-                    const SizedBox(width: 16),
-
-                    // View toggle
+                    onPressed: () {
+                      HapticFeedback.lightImpact();
+                      _toggleSearch();
+                    },
+                  ),
+                ),
+              ),
+              // Cart with badge
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                child: Stack(
+                  children: [
                     Container(
-                      height: 44,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: Colors.white.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: Colors.grey.shade300,
-                          width: 1,
+                          color: Colors.white.withValues(alpha: 0.3),
                         ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          InkWell(
-                            onTap: () => setState(() => _isGridView = true),
-                            borderRadius: const BorderRadius.only(
-                              topLeft: Radius.circular(12),
-                              bottomLeft: Radius.circular(12),
-                            ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              child: SvgPicture.asset(
-                                'assets/images/icons/th-solid.svg',
-                                width: 20,
-                                height: 20,
-                                colorFilter: ColorFilter.mode(
-                                  _isGridView
-                                      ? Colors.black
-                                      : Colors.grey.shade600,
-                                  BlendMode.srcIn,
-                                ),
-                              ),
-                            ),
+                      child: IconButton(
+                        icon: SvgPicture.asset(
+                          'assets/images/icons/cart.svg',
+                          width: 22,
+                          height: 22,
+                          colorFilter: const ColorFilter.mode(
+                            Colors.white,
+                            BlendMode.srcIn,
                           ),
-                          InkWell(
-                            onTap: () => setState(() => _isGridView = false),
-                            borderRadius: const BorderRadius.only(
-                              topRight: Radius.circular(12),
-                              bottomRight: Radius.circular(12),
+                        ),
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const CartScreen(),
                             ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              child: SvgPicture.asset(
-                                'assets/images/icons/bars-solid.svg',
-                                width: 20,
-                                height: 20,
-                                colorFilter: ColorFilter.mode(
-                                  !_isGridView
-                                      ? Colors.black
-                                      : Colors.grey.shade600,
-                                  BlendMode.srcIn,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                          );
+                        },
                       ),
+                    ),
+                    if (_cartCount > 0)
+                      Positioned(
+                        right: isRtl ? null : 4,
+                        left: isRtl ? 4 : null,
+                        top: 4,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              colors: [Colors.red, Colors.redAccent],
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.red.withValues(alpha: 0.3),
+                                blurRadius: 4,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          constraints: const BoxConstraints(
+                            minWidth: 20,
+                            minHeight: 20,
+                          ),
+                          child: Text(
+                            _cartCount > 99 ? '99+' : _cartCount.toString(),
+                            style: kAppTextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+          ),
+
+          // Filter and Sort Bar
+          SliverToBoxAdapter(
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, -0.5),
+                end: Offset.zero,
+              ).animate(_filterSlideAnimation),
+              child: Container(
+                margin: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppColors.getCardBackgroundColor(context),
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 20,
+                      offset: const Offset(0, 4),
                     ),
                   ],
                 ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        // Filter button
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () async {
+                              HapticFeedback.mediumImpact();
+                              final categoryId =
+                                  _filterParams['categories'] != null
+                                      ? int.tryParse(
+                                        _filterParams['categories'][0]
+                                            .toString(),
+                                      )
+                                      : widget.categoryId;
 
-                if (!_isLoading && _error == null) ...[
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'explorer.results_count'.tr(
-                          namedArgs: {'count': _totalProducts.toString()},
-                        ),
-                        style: kAppTextStyle(
-                          fontSize: 13,
-                          color: AppColors.getSecondaryTextColor(context),
-                        ),
-                      ),
-                      if (_hasActiveFilters)
-                        GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _filterParams.clear();
-                              if (widget.categoryId != null) {
-                                _filterParams['categories'] = [
-                                  widget.categoryId,
-                                ];
-                              }
-                              if (widget.brandId != null) {
-                                _filterParams['brands'] = [widget.brandId];
-                              }
-                              _filterParams.remove('colorId');
-                              _filterParams.remove('stones');
+                              final filterParams = await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder:
+                                      (context) => FilterScreen(
+                                        categoryId: categoryId,
+                                        initialFilters: _filterParams,
+                                      ),
+                                ),
+                              );
 
-                              _title =
-                                  widget.categoryName ?? 'explorer.title'.tr();
-                              _currentPage = 1;
-                            });
-                            _fetchProducts();
-                          },
-                          child: Text(
-                            'explorer.clear_filters'.tr(),
-                            style: kAppTextStyle(
-                              fontSize: 13,
-                              color: AppColors.primary,
-                              fontWeight: FontWeight.w500,
+                              if (filterParams != null) {
+                                setState(() {
+                                  _filterParams = filterParams;
+                                  _title = 'explorer.title'.tr();
+                                });
+                                _currentPage = 1;
+                                _fetchProducts();
+                              }
+                            },
+                            child: Container(
+                              height: 50,
+                              decoration: BoxDecoration(
+                                color:
+                                    _hasActiveFilters
+                                        ? AppColors.primary.withValues(
+                                          alpha: 0.1,
+                                        )
+                                        : AppColors.getCardBackgroundColor(
+                                          context,
+                                        ),
+                                borderRadius: BorderRadius.circular(15),
+                                border: Border.all(
+                                  color:
+                                      _hasActiveFilters
+                                          ? AppColors.primary
+                                          : Colors.grey.withValues(alpha: 0.3),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  SvgPicture.asset(
+                                    'assets/images/icons/filter-solid.svg',
+                                    width: 18,
+                                    height: 18,
+                                    colorFilter: ColorFilter.mode(
+                                      _hasActiveFilters
+                                          ? AppColors.primary
+                                          : Colors.grey[600]!,
+                                      BlendMode.srcIn,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'explorer.filter'.tr(),
+                                    style: kAppTextStyle(
+                                      fontSize: 16,
+                                      color:
+                                          _hasActiveFilters
+                                              ? AppColors.primary
+                                              : AppColors.getPrimaryTextColor(
+                                                context,
+                                              ),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (_hasActiveFilters) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primary,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '${_getActiveFilterCount()}',
+                                        style: kAppTextStyle(
+                                          fontSize: 12,
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
+
+                        const SizedBox(width: 12),
+
+                        // Sort dropdown with error handling
+                        Expanded(
+                          child: Container(
+                            height: 50,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            decoration: BoxDecoration(
+                              color:
+                                  _sortingFailed
+                                      ? Colors.orange.withValues(alpha: 0.1)
+                                      : AppColors.getCardBackgroundColor(
+                                        context,
+                                      ),
+                              borderRadius: BorderRadius.circular(15),
+                              border: Border.all(
+                                color:
+                                    _sortingFailed
+                                        ? Colors.orange.withValues(alpha: 0.3)
+                                        : Colors.grey.withValues(alpha: 0.3),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                if (_sortingFailed) ...[
+                                  const Icon(
+                                    Icons.warning_amber_rounded,
+                                    color: Colors.orange,
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Expanded(
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      menuWidth: 250,
+                                      value: _sortBy,
+                                      isExpanded: true,
+                                      isDense: true,
+                                      icon: Icon(
+                                        Icons.expand_more_rounded,
+                                        color:
+                                            _sortingFailed
+                                                ? Colors.orange
+                                                : Colors.grey[600],
+                                      ),
+                                      items:
+                                          _sortOptions.entries.map((entry) {
+                                            final isDisabled =
+                                                _sortingFailed &&
+                                                entry.key != 'default_sorting';
+                                            return DropdownMenuItem<String>(
+                                              value: entry.key,
+                                              enabled: !isDisabled,
+                                              child: Container(
+                                                width: double.infinity,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      vertical: 8,
+                                                    ),
+                                                child: Text(
+                                                  entry.value,
+                                                  style: kAppTextStyle(
+                                                    fontSize: 13,
+                                                    color:
+                                                        isDisabled
+                                                            ? Colors.grey[400]
+                                                            : AppColors.getPrimaryTextColor(
+                                                              context,
+                                                            ),
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  maxLines: 1,
+                                                ),
+                                              ),
+                                            );
+                                          }).toList(),
+                                      onChanged: _handleSortChange,
+                                      selectedItemBuilder: (
+                                        BuildContext context,
+                                      ) {
+                                        return _sortOptions.entries.map((
+                                          entry,
+                                        ) {
+                                          final isDisabled =
+                                              _sortingFailed &&
+                                              entry.key != 'default_sorting';
+                                          return Container(
+                                            width: double.infinity,
+                                            alignment: Alignment.centerLeft,
+                                            child: Text(
+                                              entry.value,
+                                              style: kAppTextStyle(
+                                                fontSize: 13,
+                                                color:
+                                                    isDisabled
+                                                        ? Colors.grey[400]
+                                                        : AppColors.getPrimaryTextColor(
+                                                          context,
+                                                        ),
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                              maxLines: 1,
+                                            ),
+                                          );
+                                        }).toList();
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(width: 12),
+
+                        // View toggle
+                        ScaleTransition(
+                          scale: _viewToggleAnimation,
+                          child: Container(
+                            height: 50,
+                            width: 100,
+                            decoration: BoxDecoration(
+                              color: AppColors.getCardBackgroundColor(context),
+                              borderRadius: BorderRadius.circular(15),
+                              border: Border.all(
+                                color: Colors.grey.withValues(alpha: 0.3),
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.05),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _isGridView = true);
+                                    },
+                                    child: Container(
+                                      height: double.infinity,
+                                      decoration: BoxDecoration(
+                                        color:
+                                            _isGridView
+                                                ? AppColors.primary.withValues(
+                                                  alpha: 0.1,
+                                                )
+                                                : null,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Icon(
+                                        Icons.grid_view_rounded,
+                                        color:
+                                            _isGridView
+                                                ? AppColors.primary
+                                                : Colors.grey[600],
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      setState(() => _isGridView = false);
+                                    },
+                                    child: Container(
+                                      height: double.infinity,
+                                      decoration: BoxDecoration(
+                                        color:
+                                            !_isGridView
+                                                ? AppColors.primary.withValues(
+                                                  alpha: 0.1,
+                                                )
+                                                : null,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Icon(
+                                        Icons.view_list_rounded,
+                                        color:
+                                            !_isGridView
+                                                ? AppColors.primary
+                                                : Colors.grey[600],
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    // Results count and clear filters
+                    if (!_isLoading && _error == null) ...[
+                      const SizedBox(height: 16),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'explorer.results_count'.tr(
+                                namedArgs: {'count': _totalProducts.toString()},
+                              ),
+                              style: kAppTextStyle(
+                                fontSize: 14,
+                                color: AppColors.getPrimaryTextColor(context),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              if (_sortingFailed)
+                                Container(
+                                  margin: const EdgeInsets.only(right: 8),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.orange.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: Colors.orange.withValues(
+                                        alpha: 0.3,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.highlight_off,
+                                        size: 12,
+                                        color: Colors.orange[700],
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'sort_disabled'.tr(),
+                                        style: kAppTextStyle(
+                                          fontSize: 11,
+                                          color: Colors.orange[700],
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              if (_hasActiveFilters)
+                                GestureDetector(
+                                  onTap: () {
+                                    HapticFeedback.lightImpact();
+                                    setState(() {
+                                      _filterParams.clear();
+                                      if (widget.categoryId != null) {
+                                        _filterParams['categories'] = [
+                                          widget.categoryId,
+                                        ];
+                                      }
+                                      if (widget.brandId != null) {
+                                        _filterParams['brands'] = [
+                                          widget.brandId,
+                                        ];
+                                      }
+                                      _title =
+                                          widget.categoryName ??
+                                          'explorer.title'.tr();
+                                      _currentPage = 1;
+                                    });
+                                    _fetchProducts();
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary.withValues(
+                                        alpha: 0.1,
+                                      ),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: AppColors.primary.withValues(
+                                          alpha: 0.3,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'explorer.clear_filters'.tr(),
+                                      style: kAppTextStyle(
+                                        fontSize: 13,
+                                        color: AppColors.primary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ],
-                  ),
-                ],
-              ],
+                  ],
+                ),
+              ),
             ),
           ),
 
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: () async {
-                _currentPage = 1;
-                await _fetchProducts();
-              },
-              child:
-                  _isLoading
-                      ? _buildLoadingState()
-                      : _error != null
-                      ? _buildErrorState()
-                      : _products.isEmpty
-                      ? _buildEmptyState()
-                      : _isGridView
-                      ? _buildGridView()
-                      : _buildListView(),
+          // Content area
+          if (_isLoading)
+            SliverToBoxAdapter(child: _buildModernLoadingState())
+          else if (_error != null)
+            SliverToBoxAdapter(child: _buildModernErrorState())
+          else if (_products.isEmpty)
+            SliverToBoxAdapter(child: _buildModernEmptyState())
+          else if (_isGridView)
+            _buildModernGridView()
+          else
+            _buildModernListView(),
+
+          // Loading more indicator
+          if (_isLoadingMore)
+            SliverToBoxAdapter(
+              child: Container(
+                padding: const EdgeInsets.all(20),
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.getCardBackgroundColor(context),
+                      borderRadius: BorderRadius.circular(25),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.1),
+                          blurRadius: 10,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              AppColors.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          'Loading more...',
+                          style: kAppTextStyle(
+                            fontSize: 14,
+                            color: AppColors.getPrimaryTextColor(context),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
-          ),
         ],
       ),
     );
   }
 
-  Widget _buildErrorState() {
-    return SingleChildScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.6,
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                'explorer.error_loading'.tr(),
-                style: kAppTextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.error,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _error!,
-                style: kAppTextStyle(
-                  fontSize: 14,
-                  color: AppColors.getSecondaryTextColor(context),
-                ),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: () {
-                  _currentPage = 1;
-                  _fetchProducts();
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 12,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                child: Text(
-                  'explorer.retry'.tr(),
-                  style: kAppTextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  int _getActiveFilterCount() {
+    int count = 0;
 
-  Widget _buildEmptyState() {
-    return SingleChildScrollView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.6,
-        child: Center(
-          child: Text(
-            'explorer.no_products'.tr(),
-            style: kAppTextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-              color: AppColors.getSecondaryTextColor(context),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+    if (_filterParams['min_price'] != null ||
+        _filterParams['max_price'] != null) {
+      count++;
+    }
 
-  Widget _buildGridView() {
-    return GridView.builder(
-      controller: _scrollController,
-      padding: const EdgeInsets.all(16),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        childAspectRatio: 0.66,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
-      ),
-      itemCount: _products.length + (_isLoadingMore ? 2 : 0),
-      itemBuilder: (context, index) {
-        if (index >= _products.length) {
-          return _buildProductCardSkeleton();
+    int? parseInt(dynamic v) => v is int ? v : int.tryParse('$v');
+    if (parseInt(_filterParams['colorId'] ?? _filterParams['colorsId']) !=
+        null) {
+      count++;
+    }
+    if (parseInt(_filterParams['stones'] ?? _filterParams['stones']) != null) {
+      count++;
+    }
+
+    _filterParams.forEach((key, value) {
+      if ([
+        'min_price',
+        'max_price',
+        'colorId',
+        'colorsId',
+        'stones',
+      ].contains(key)) {
+        return;
+      }
+
+      if (value is List && value.isNotEmpty) {
+        if (key == 'categories' &&
+            widget.categoryId != null &&
+            value.length == 1 &&
+            value[0] == widget.categoryId) {
+          return;
         }
-        final product = _products[index];
-        final pid = product.id;
+        if (key == 'brands' &&
+            widget.brandId != null &&
+            value.length == 1 &&
+            value[0] == widget.brandId) {
+          return;
+        }
+        count++;
+      }
+    });
 
-        final ratingAvgFromCache = _ratingAvg[pid];
-        final ratingCountFromCache = _ratingCount[pid];
+    return count;
+  }
 
-        return ProductCard(
-          imageUrl: product.getThumbnailUrl(),
-          title: product.name,
-          price: product.price,
-          priceFormatted: product.priceFormatted,
-          originalPriceFormatted: product.originalPriceFormatted,
-          originalPrice: product.originalPrice ?? 0,
-          seller: product.store?.name,
-          rating:
-              ratingAvgFromCache ??
-              ((product.reviewsAvg is num && product.reviewsAvg! > 0)
-                  ? product.reviewsAvg?.toDouble()
-                  : null),
-          reviewsCount:
-              ratingCountFromCache ??
-              ((product.reviewsCount > 0) ? product.reviewsCount : null),
+  Widget _buildModernGridView() {
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverGrid(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          childAspectRatio: 0.7,
+          crossAxisSpacing: 16,
+          mainAxisSpacing: 16,
+        ),
+        delegate: SliverChildBuilderDelegate((context, index) {
+          final product = _products[index];
+          final pid = product.id;
+
+          final ratingAvgFromCache = _ratingAvg[pid];
+          final ratingCountFromCache = _ratingCount[pid];
+
+          return _buildModernProductCard(
+            product: product,
+            ratingAvgFromCache: ratingAvgFromCache,
+            ratingCountFromCache: ratingCountFromCache,
+            isGridView: true,
+          );
+        }, childCount: _products.length),
+      ),
+    );
+  }
+
+  Widget _buildModernListView() {
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverList(
+        delegate: SliverChildBuilderDelegate((context, index) {
+          final product = _products[index];
+          final pid = product.id;
+
+          final ratingAvgFromCache = _ratingAvg[pid];
+          final ratingCountFromCache = _ratingCount[pid];
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            child: _buildModernProductCard(
+              product: product,
+              ratingAvgFromCache: ratingAvgFromCache,
+              ratingCountFromCache: ratingCountFromCache,
+              isGridView: false,
+            ),
+          );
+        }, childCount: _products.length),
+      ),
+    );
+  }
+
+  Widget _buildModernProductCard({
+    required Product product,
+    double? ratingAvgFromCache,
+    int? ratingCountFromCache,
+    required bool isGridView,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.getCardBackgroundColor(context),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 15,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
           onTap: () async {
+            HapticFeedback.lightImpact();
             final args =
                 (widget.categorySlug != null && widget.categorySlug!.isNotEmpty)
                     ? {'id': product.id}
@@ -919,8 +1565,31 @@ class _ProductScreenState extends State<ProductScreen> {
 
             final result = await Navigator.push(
               context,
-              MaterialPageRoute(
-                builder: (_) => ProductDetailScreen(product: args),
+              PageRouteBuilder(
+                pageBuilder:
+                    (context, animation, secondaryAnimation) =>
+                        ProductDetailScreen(product: args),
+                transitionsBuilder: (
+                  context,
+                  animation,
+                  secondaryAnimation,
+                  child,
+                ) {
+                  const begin = Offset(1.0, 0.0);
+                  const end = Offset.zero;
+                  const curve = Curves.easeOutCubic;
+
+                  var tween = Tween(
+                    begin: begin,
+                    end: end,
+                  ).chain(CurveTween(curve: curve));
+
+                  return SlideTransition(
+                    position: animation.drive(tween),
+                    child: child,
+                  );
+                },
+                transitionDuration: const Duration(milliseconds: 300),
               ),
             );
 
@@ -933,225 +1602,657 @@ class _ProductScreenState extends State<ProductScreen> {
                   _ratingCount[product.id] = count;
                 });
               }
-            } else if (!_ratingAvg.containsKey(product.id)) {
-              final r = await _productService.getRatingForProductCached(
-                product.id,
-              );
-              if (r != null && mounted) {
-                setState(() {
-                  _ratingAvg[product.id] = (r['avg'] as num).toDouble();
-                  _ratingCount[product.id] = (r['count'] as num).toInt();
-                });
-              }
             }
           },
-        );
-      },
-    );
-  }
-
-  Widget _buildListView() {
-    return ListView.builder(
-      controller: _scrollController,
-      padding: const EdgeInsets.all(16),
-      itemCount: _products.length + (_isLoadingMore ? 1 : 0),
-      itemBuilder: (context, index) {
-        if (index >= _products.length) {
-          return Container(
-            margin: const EdgeInsets.only(bottom: 16),
-            child: _buildProductCardSkeleton(),
-          );
-        }
-        final product = _products[index];
-        final pid = product.id;
-
-        final ratingAvgFromCache = _ratingAvg[pid];
-        final ratingCountFromCache = _ratingCount[pid];
-
-        return Container(
-          margin: const EdgeInsets.only(bottom: 16),
-          child: ProductCard(
-            imageUrl: product.getThumbnailUrl(),
-            title: product.name,
-            price: product.price,
-            priceFormatted: product.priceFormatted,
-            originalPriceFormatted: product.originalPriceFormatted,
-            originalPrice: product.originalPrice ?? 0,
-            seller: product.store?.name,
-            rating:
-                ratingAvgFromCache ??
-                ((product.reviewsAvg is num && product.reviewsAvg! > 0)
-                    ? product.reviewsAvg?.toDouble()
-                    : null),
-            reviewsCount:
-                ratingCountFromCache ??
-                ((product.reviewsCount > 0) ? product.reviewsCount : null),
-            onTap: () async {
-              final args =
-                  (widget.categorySlug != null &&
-                          widget.categorySlug!.isNotEmpty)
-                      ? {'id': product.id}
-                      : {'slug': product.slug};
-
-              final result = await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ProductDetailScreen(product: args),
-                ),
-              );
-
-              if (result is Map && result['pid'] == product.id) {
-                final avg = (result['avg'] as num?)?.toDouble();
-                final count = (result['count'] as num?)?.toInt();
-                if (avg != null && count != null && mounted) {
-                  setState(() {
-                    _ratingAvg[product.id] = avg;
-                    _ratingCount[product.id] = count;
-                  });
-                }
-              } else if (!_ratingAvg.containsKey(product.id)) {
-                final r = await _productService.getRatingForProductCached(
-                  product.id,
-                );
-                if (r != null && mounted) {
-                  setState(() {
-                    _ratingAvg[product.id] = (r['avg'] as num).toDouble();
-                    _ratingCount[product.id] = (r['count'] as num).toInt();
-                  });
-                }
-              }
-            },
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child:
+                isGridView
+                    ? _buildGridContent(
+                      product,
+                      ratingAvgFromCache,
+                      ratingCountFromCache,
+                    )
+                    : _buildListContent(
+                      product,
+                      ratingAvgFromCache,
+                      ratingCountFromCache,
+                    ),
           ),
-        );
-      },
-    );
-  }
-
-  Widget _buildLoadingState() {
-    return _isGridView ? _buildGridSkeleton() : _buildListSkeleton();
-  }
-
-  Widget _buildGridSkeleton() {
-    return GridView.builder(
-      padding: const EdgeInsets.all(16),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        childAspectRatio: 0.60,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
+        ),
       ),
-      itemCount: 6,
-      itemBuilder: (context, index) => _buildProductCardSkeleton(),
     );
   }
 
-  Widget _buildListSkeleton() {
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: 4,
-      itemBuilder:
-          (context, index) => Container(
-            margin: const EdgeInsets.only(bottom: 16),
-            child: _buildProductCardSkeleton(),
-          ),
-    );
-  }
-
-  Widget _buildProductCardSkeleton() {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.getCardBackgroundColor(context),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(8),
-              topRight: Radius.circular(8),
-            ),
+  Widget _buildGridContent(
+    Product product,
+    double? ratingAvg,
+    int? ratingCount,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Product image with hero animation
+        Expanded(
+          flex: 3,
+          child: Hero(
+            tag: 'product_image_${product.id}',
             child: Container(
               width: double.infinity,
-              height: _isGridView ? 120 : 100,
-              color: AppColors.getSkeletonColor(context),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                color: AppColors.getSkeletonColor(context),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: AppNetworkImage(
+                  product.getThumbnailUrl(),
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) {
+                    return Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.getSkeletonColor(context),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        Icons.image_not_supported_outlined,
+                        color: AppColors.getHintTextColor(context),
+                        size: 40,
+                      ),
+                    );
+                  },
+                ),
+              ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: double.infinity,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    color: AppColors.getSkeletonColor(context),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Product details
+        Expanded(
+          flex: 2,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Product name
+              Text(
+                product.nameFor(context.locale),
+                style: kAppTextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.getPrimaryTextColor(context),
+                  height: 1.3,
                 ),
-                const SizedBox(height: 8),
-                Container(
-                  width: 80,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: AppColors.getSkeletonColor(context),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Container(
-                  width: 60,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: AppColors.getSkeletonColor(context),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                ),
-                const SizedBox(height: 8),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+
+              const SizedBox(height: 6),
+
+              // Rating
+              if (ratingAvg != null && ratingAvg > 0)
                 Row(
                   children: [
-                    Container(
-                      width: 16,
-                      height: 16,
-                      decoration: BoxDecoration(
-                        color: AppColors.getSkeletonColor(context),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
+                    const Icon(
+                      Icons.star_rounded,
+                      color: Colors.amber,
+                      size: 16,
                     ),
                     const SizedBox(width: 4),
-                    Container(
-                      width: 30,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        color: AppColors.getSkeletonColor(context),
-                        borderRadius: BorderRadius.circular(6),
+                    Text(
+                      ratingAvg.toStringAsFixed(1),
+                      style: kAppTextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.getSecondaryTextColor(context),
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    Container(
-                      width: 40,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        color: AppColors.getSkeletonColor(context),
-                        borderRadius: BorderRadius.circular(6),
+                    if (ratingCount != null && ratingCount > 0) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '($ratingCount)',
+                        style: kAppTextStyle(
+                          fontSize: 11,
+                          color: AppColors.getHintTextColor(context),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
+
+              const Spacer(),
+
+              // Price
+              Directionality(
+                textDirection: Directionality.of(context),
+                child: Row(
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          product.priceFormatted,
+                          style: kAppTextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        SvgPicture.asset(
+                          'assets/svg/Saudi_Riyal_Symbol.svg',
+                          width: 16,
+                          height: 16,
+                          colorFilter: const ColorFilter.mode(
+                            AppColors.primary,
+                            BlendMode.srcIn,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    // Original Price (if exists)
+                    if (product.originalPrice != null &&
+                        product.originalPrice! > product.price) ...[
+                      const SizedBox(width: 8),
+                      Row(
+                        children: [
+                          Text(
+                            product.originalPriceFormatted,
+                            style: kAppTextStyle(
+                              fontSize: 12,
+                              color: AppColors.getHintTextColor(context),
+                              decoration: TextDecoration.lineThrough,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          SvgPicture.asset(
+                            'assets/svg/Saudi_Riyal_Symbol.svg',
+                            width: 12,
+                            height: 12,
+                            colorFilter: ColorFilter.mode(
+                              AppColors.getHintTextColor(context),
+                              BlendMode.srcIn,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              // Store name
+              if (product.store?.name != null) ...[
                 const SizedBox(height: 4),
-                Container(
-                  width: 70,
-                  height: 12,
-                  decoration: BoxDecoration(
+                Text(
+                  product.store!.name,
+                  style: kAppTextStyle(
+                    fontSize: 11,
+                    color: AppColors.getHintTextColor(context),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildListContent(
+    Product product,
+    double? ratingAvg,
+    int? ratingCount,
+  ) {
+    return Row(
+      children: [
+        // Product image
+        Hero(
+          tag: 'product_image_${product.id}',
+          child: Container(
+            width: 100,
+            height: 100,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              color: AppColors.getSkeletonColor(context),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: AppNetworkImage(
+                product.getThumbnailUrl(),
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) {
+                  return Container(
                     color: AppColors.getSkeletonColor(context),
-                    borderRadius: BorderRadius.circular(6),
+                    child: Icon(
+                      Icons.image_not_supported_outlined,
+                      color: AppColors.getHintTextColor(context),
+                      size: 30,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+
+        const SizedBox(width: 16),
+
+        // Product details
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                product.nameFor(context.locale),
+                style: kAppTextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.getPrimaryTextColor(context),
+                  height: 1.3,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+
+              const SizedBox(height: 8),
+
+              if (ratingAvg != null && ratingAvg > 0)
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.star_rounded,
+                      color: Colors.amber,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      ratingAvg.toStringAsFixed(1),
+                      style: kAppTextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.getSecondaryTextColor(context),
+                      ),
+                    ),
+                    if (ratingCount != null && ratingCount > 0) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '($ratingCount)',
+                        style: kAppTextStyle(
+                          fontSize: 12,
+                          color: AppColors.getHintTextColor(context),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+
+              const SizedBox(height: 8),
+
+              Directionality(
+                textDirection: Directionality.of(context),
+                child: Row(
+                  children: [
+                    // Main Price with Riyal Symbol
+                    Row(
+                      children: [
+                        Text(
+                          product.priceFormatted,
+                          style: kAppTextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        SvgPicture.asset(
+                          'assets/svg/Saudi_Riyal_Symbol.svg',
+                          width: 18,
+                          height: 18,
+                          colorFilter: ColorFilter.mode(
+                            AppColors.primary,
+                            BlendMode.srcIn,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    // Original Price with Riyal Symbol (if exists)
+                    if (product.originalPrice != null &&
+                        product.originalPrice! > product.price) ...[
+                      const SizedBox(width: 12),
+                      Row(
+                        children: [
+                          Text(
+                            product.originalPriceFormatted,
+                            style: kAppTextStyle(
+                              fontSize: 14,
+                              color: AppColors.getHintTextColor(context),
+                              decoration: TextDecoration.lineThrough,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          SvgPicture.asset(
+                            'assets/svg/Saudi_Riyal_Symbol.svg',
+                            width: 14,
+                            height: 14,
+                            colorFilter: ColorFilter.mode(
+                              AppColors.getHintTextColor(context),
+                              BlendMode.srcIn,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              if (product.store?.name != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  context.tr(
+                    'product.by_seller',
+                    namedArgs: {'seller': product.store!.name},
+                  ),
+                  style: kAppTextStyle(
+                    fontSize: 12,
+                    color: AppColors.getHintTextColor(context),
                   ),
                 ),
               ],
-            ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildModernLoadingState() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: [
+          for (int i = 0; i < 6; i++) ...[
+            _buildShimmerCard(),
+            const SizedBox(height: 16),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildShimmerCard() {
+    return Container(
+      height: _isGridView ? 280 : 120,
+      decoration: BoxDecoration(
+        color: AppColors.getCardBackgroundColor(context),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
           ),
         ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: _isGridView ? _buildGridShimmer() : _buildListShimmer(),
+      ),
+    );
+  }
+
+  Widget _buildGridShimmer() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          flex: 3,
+          child: Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: AppColors.getSkeletonColor(context),
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          height: 14,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: AppColors.getSkeletonColor(context),
+            borderRadius: BorderRadius.circular(7),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          height: 12,
+          width: 100,
+          decoration: BoxDecoration(
+            color: AppColors.getSkeletonColor(context),
+            borderRadius: BorderRadius.circular(6),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          height: 16,
+          width: 80,
+          decoration: BoxDecoration(
+            color: AppColors.getSkeletonColor(context),
+            borderRadius: BorderRadius.circular(8),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildListShimmer() {
+    return Row(
+      children: [
+        Container(
+          width: 88,
+          height: 88,
+          decoration: BoxDecoration(
+            color: AppColors.getSkeletonColor(context),
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                height: 16,
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: AppColors.getSkeletonColor(context),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                height: 12,
+                width: 120,
+                decoration: BoxDecoration(
+                  color: AppColors.getSkeletonColor(context),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                height: 18,
+                width: 100,
+                decoration: BoxDecoration(
+                  color: AppColors.getSkeletonColor(context),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildModernErrorState() {
+    return Container(
+      padding: const EdgeInsets.all(32),
+      child: Center(
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: AppColors.error.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.error_outline_rounded,
+                size: 48,
+                color: AppColors.error,
+              ),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              'explorer.error_loading'.tr(),
+              style: kAppTextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: AppColors.getPrimaryTextColor(context),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'something_went_wrong_while_loading_products'.tr(),
+              style: kAppTextStyle(
+                fontSize: 14,
+                color: AppColors.getSecondaryTextColor(context),
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton.icon(
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                _currentPage = 1;
+                _sortingFailed = false; // Reset sorting failure flag
+                _fetchProducts();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 32,
+                  vertical: 16,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(25),
+                ),
+                elevation: 0,
+              ),
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(
+                'explorer.retry'.tr(),
+                style: kAppTextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildModernEmptyState() {
+    return Container(
+      padding: const EdgeInsets.all(32),
+      child: Center(
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: AppColors.getHintTextColor(
+                  context,
+                ).withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.search_off_rounded,
+                size: 48,
+                color: AppColors.getHintTextColor(context),
+              ),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              'explorer.no_products'.tr(),
+              style: kAppTextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: AppColors.getPrimaryTextColor(context),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'try_adjusting_your_filters'.tr(),
+              style: kAppTextStyle(
+                fontSize: 14,
+                color: AppColors.getSecondaryTextColor(context),
+              ),
+              textAlign: TextAlign.center,
+            ),
+            if (_hasActiveFilters) ...[
+              const SizedBox(height: 24),
+              ElevatedButton.icon(
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  setState(() {
+                    _filterParams.clear();
+                    if (widget.categoryId != null) {
+                      _filterParams['categories'] = [widget.categoryId];
+                    }
+                    if (widget.brandId != null) {
+                      _filterParams['brands'] = [widget.brandId];
+                    }
+                    _title = widget.categoryName ?? 'explorer.title'.tr();
+                    _currentPage = 1;
+                  });
+                  _fetchProducts();
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  elevation: 0,
+                ),
+                icon: const Icon(Icons.clear_all_rounded),
+                label: Text(
+                  'explorer.clear_filters'.tr(),
+                  style: kAppTextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

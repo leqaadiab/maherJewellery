@@ -1,9 +1,9 @@
-import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:martfury/src/service/auth_service.dart';
+import 'package:flutter/material.dart';
 import 'package:martfury/core/app_config.dart';
-import 'package:martfury/src/theme/app_fonts.dart';
+import 'package:martfury/src/service/auth_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
+import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/view/screen/sign_in_screen.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
@@ -148,7 +148,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   color: AppColors.getPrimaryTextColor(context),
                 ),
                 decoration: InputDecoration(
-                  hintText: 'common.email_placeholder'.tr(),
+                  hintText: 'auth.email_placeholder'.tr(),
                   hintStyle: kAppTextStyle(
                     color: AppColors.getHintTextColor(context),
                   ),

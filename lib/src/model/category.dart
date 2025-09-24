@@ -1,5 +1,19 @@
 // lib/src/model/category.dart
+import 'dart:ui';
+
 import 'package:martfury/core/app_config.dart';
+
+String _clean(dynamic v) {
+  if (v == null) return '';
+  final s = v.toString().trim();
+  if (s.isEmpty) return '';
+  final lower = s.toLowerCase();
+  // بعض الـ APIs ترجع "null" كنص
+  if (lower == 'null' || lower == 'undefined') return '';
+  return s;
+}
+
+bool _isAr(Locale locale) => locale.languageCode.toLowerCase().startsWith('ar');
 
 class ImageSizes {
   final String origin;
@@ -18,20 +32,17 @@ class ImageSizes {
     if (v == null || v.isEmpty) return '';
     if (v.startsWith('http://') || v.startsWith('https://')) return v;
     final s = v.startsWith('/') ? v.substring(1) : v;
-    // استخدمي imagesBaseUrl (الموحدة على :4000/uploads)
+    // موحّدة على :4000/uploads
     return '${AppConfig.imagesBaseUrl}/$s';
   }
 
   factory ImageSizes.fromJson(Map<String, dynamic> json) {
-    // مصادر شائعة للصور في الرد
     final raw =
         (json['origin'] ?? json['url'] ?? json['image'] ?? '').toString();
-
     final origin = _abs(raw);
     final thumb = _abs((json['thumb'] ?? raw).toString());
     final medium = _abs((json['medium'] ?? raw).toString());
     final small = _abs((json['small'] ?? raw).toString());
-
     return ImageSizes(
       origin: origin,
       thumb: thumb,
@@ -43,7 +54,16 @@ class ImageSizes {
 
 class Category {
   final int id;
+
+  /// الحقول المترجمة (جديدة)
+  final String nameAr;
+  final String nameEn;
+  final String descriptionAr;
+  final String descriptionEn;
+
+  /// للحفاظ على التوافق مع الكود الحالي
   final String name;
+
   final String slug;
 
   /// رابط أيقونة (قد تكون svg)
@@ -60,16 +80,17 @@ class Category {
   /// في حالة عدم وجود imageUrl صالحة، ده بيرجع iconUrl لو ليست SVG
   String get primaryImageUrl {
     if (imageUrl.isNotEmpty) return imageUrl;
-    // تجنّبي svg للـ Image.network
-    if (iconUrl.isNotEmpty && !iconUrl.toLowerCase().endsWith('.svg')) {
-      return iconUrl;
-    }
+    if (iconUrl.isNotEmpty && !_isSvg(iconUrl)) return iconUrl;
     return '';
   }
 
   Category({
     required this.id,
-    required this.name,
+    required this.nameAr,
+    required this.nameEn,
+    required this.descriptionAr,
+    required this.descriptionEn,
+    required this.name, // fallback الموحّد للتوافق (غالباً العربية ثم الإنجليزية)
     required this.slug,
     required this.iconUrl,
     required this.imageUrl,
@@ -95,11 +116,6 @@ class Category {
     return 0;
   }
 
-  static String _pickName(Map<String, dynamic> j) {
-    // الـ API عندك بيرجع name / nameEn
-    return (j['name'] ?? j['nameEn'] ?? j['title'] ?? '').toString();
-  }
-
   static String _abs(String? v) {
     if (v == null || v.isEmpty) return '';
     if (v.startsWith('http://') || v.startsWith('https://')) return v;
@@ -120,22 +136,14 @@ class Category {
     final ban = _abs(rawBanar);
     final icon = _abs(rawIcon);
 
-    // 1) image إن وجدت وليست SVG
     if (img.isNotEmpty && !_isSvg(img)) return img;
-
-    // 2) banar إن وجد وليس SVG
     if (ban.isNotEmpty && !_isSvg(ban)) return ban;
-
-    // 3) icon إن وجد وليس SVG (كحل أخير)
     if (icon.isNotEmpty && !_isSvg(icon)) return icon;
-
-    // ما فيش صورة مناسبة للـ Image.network
     return '';
   }
 
   static ImageSizes? _pickImageSizes(Map<String, dynamic> j) {
-    // عندك الحقل "image" مجرد اسم ملف – نعمل منه مجموعة أحجام بسيطة
-    if (j['image'] != null && j['image'].toString().isNotEmpty) {
+    if (_clean(j['image']).isNotEmpty) {
       final f = j['image'].toString();
       return ImageSizes.fromJson({
         'origin': f,
@@ -144,12 +152,10 @@ class Category {
         'small': f,
       });
     }
-    // احتياطي لو جالك image_with_sizes
     if (j['image_with_sizes'] is Map<String, dynamic>) {
       return ImageSizes.fromJson(j['image_with_sizes'] as Map<String, dynamic>);
     }
-    // ممكن نحاول من banar كمان
-    if (j['banar'] != null && j['banar'].toString().isNotEmpty) {
+    if (_clean(j['banar']).isNotEmpty) {
       final f = j['banar'].toString();
       return ImageSizes.fromJson({
         'origin': f,
@@ -162,7 +168,6 @@ class Category {
   }
 
   static List<Category> _pickChildren(Map<String, dynamic> j) {
-    // بعض السيرفرات بتسميها children أو childrens
     final raw = (j['children'] ?? j['childrens'] ?? []) as List<dynamic>;
     return raw
         .whereType<Map<String, dynamic>>()
@@ -172,23 +177,28 @@ class Category {
 
   factory Category.fromJson(Map<String, dynamic> json) {
     final id = _asInt(json['id']);
-    final name = _pickName(json);
-    final slug = (json['slug'] ?? '').toString();
+    final ar = _clean(json['name']);
+    final en = _clean(json['nameEn']);
+    final dAr = _clean(json['description']);
+    final dEn = _clean(json['descriptionEn']);
+    // fallback متوافق مع الكود الحالي (لو العربية فاضية هياخد الإنجليزية)
+    final compatName = ar.isNotEmpty ? ar : en;
 
-    // نبني روابط نهائية
-    final iconUrl = _abs((json['icon'] ?? '').toString());
+    final slug = _clean(json['slug']);
+    final iconUrl = _abs(_clean(json['icon']));
     final imgUrl = _pickThumbUrl(json);
-
-    // is_featured قد تأتي بأسماء مختلفة
     final isFeat = _asBool(
       json['is_featured'] ?? json['featured'] ?? json['isFeatured'],
     );
-
     final parent = json['parentId'] ?? json['parent_id'];
 
     return Category(
       id: id,
-      name: name,
+      nameAr: ar,
+      nameEn: en,
+      descriptionAr: dAr,
+      descriptionEn: dEn,
+      name: compatName,
       slug: slug,
       iconUrl: iconUrl,
       imageUrl: imgUrl,
@@ -197,5 +207,20 @@ class Category {
       imageWithSizes: _pickImageSizes(json),
       children: _pickChildren(json),
     );
+  }
+
+  // ===== واجهة عرض حسب اللغة =====
+  String nameFor(Locale locale) {
+    if (_isAr(locale)) {
+      return nameAr.isNotEmpty ? nameAr : (nameEn.isNotEmpty ? nameEn : name);
+    }
+    return nameEn.isNotEmpty ? nameEn : (nameAr.isNotEmpty ? nameAr : name);
+  }
+
+  String descriptionFor(Locale locale) {
+    if (_isAr(locale)) {
+      return descriptionAr.isNotEmpty ? descriptionAr : descriptionEn;
+    }
+    return descriptionEn.isNotEmpty ? descriptionEn : descriptionAr;
   }
 }

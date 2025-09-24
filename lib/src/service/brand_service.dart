@@ -20,7 +20,7 @@ class BrandService extends BaseService {
       final List<dynamic> items = _extractItems(res);
 
       int _asInt(dynamic v) => int.tryParse(v?.toString() ?? '') ?? 0;
-      String _asStr(dynamic v) => v?.toString() ?? '';
+      String asStr(dynamic v) => v?.toString() ?? '';
 
       String? _toAbsoluteLogo(dynamic v) {
         if (v == null) return null;
@@ -36,17 +36,17 @@ class BrandService extends BaseService {
         // نطبّع الفورمات للي Brand.fromJson متوقعه
         final normalized = <String, dynamic>{
           'id': _asInt(m['id']),
-          'name': _asStr(m['name'] ?? m['nameEn']),
-          'slug': _asStr(m['slug'] ?? m['nameEn'] ?? m['name']),
+          'name': asStr(m['name'] ?? m['nameEn']),
+          'slug': asStr(m['slug'] ?? m['nameEn'] ?? m['name']),
           'logo': _toAbsoluteLogo(m['logo'] ?? m['image'] ?? m['icon']),
           // لو API ما بيرجعش logo_with_sizes سيبها null
           'logo_with_sizes':
               (m['logo_with_sizes'] is Map) ? m['logo_with_sizes'] : null,
-          'description': _asStr(m['description'] ?? m['descriptionEn']),
+          'description': asStr(m['description'] ?? m['descriptionEn']),
           // تقبّل 1/0 أو true/false
           'is_featured':
               (m['is_featured'] == 1 || m['isFeatured'] == true) ? 1 : 0,
-          'website': _asStr(m['website']),
+          'website': asStr(m['website']),
         };
 
         return Brand.fromJson(normalized);

@@ -1,3 +1,4 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
@@ -22,20 +23,20 @@ class _StartScreenState extends State<StartScreen>
   static const double _parallaxYMax = 6;
   static const Duration _kbDuration = Duration(seconds: 7);
 
-  final List<Map<String, String>> _data = const [
+  final List<Map<String, String>> _data = [
     {
-      'title1': 'Discover Timeless',
-      'title2': 'Jewelry Elegance',
+      'title1': 'onboarding.title1_1'.tr(),
+      'title2': 'onboarding.title2_1'.tr(),
       'image': 'assets/images/onBoarding1.jpeg',
     },
     {
-      'title1': 'Shine with',
-      'title2': 'Authentic Gold & Diamonds',
+      'title1': 'onboarding.title1_2'.tr(),
+      'title2': 'onboarding.title2_2'.tr(),
       'image': 'assets/images/onBoarding2.jpg',
     },
     {
-      'title1': 'Luxury You Deserve,',
-      'title2': 'Crafted for You',
+      'title1': 'onboarding.title1_3'.tr(),
+      'title2': 'onboarding.title2_3'.tr(),
       'image': 'assets/images/onBoarding3.jpg',
     },
   ];
@@ -240,10 +241,10 @@ class _StartScreenState extends State<StartScreen>
                           borderRadius: BorderRadius.circular(14),
                         ),
                         elevation: 6,
-                        shadowColor: AppColors.primary.withOpacity(0.35),
+                        shadowColor: AppColors.primary.withValues(alpha: 0.35),
                       ),
                       child: Text(
-                        "Let's Get Started",
+                        "app.lets_get_started".tr(),
                         style: kAppTextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
@@ -257,11 +258,11 @@ class _StartScreenState extends State<StartScreen>
                     onTap: _goSignIn,
                     child: Text.rich(
                       TextSpan(
-                        text: "Already have an account? ",
+                        text: "auth.already_have_account".tr(),
                         style: kAppTextStyle(color: Colors.white70),
                         children: [
                           TextSpan(
-                            text: "Sign In",
+                            text: "auth.sign_in".tr(),
                             style: kAppTextStyle(
                               color: AppColors.primary,
                               fontWeight: FontWeight.w600,

@@ -7,7 +7,7 @@ class AppColors {
   static const Color primaryDark = Color(0xFFbba97b);
 
   // Background colors
-  static const Color lightBackground = Color(0xFFFFFFFF);
+  static const Color lightBackground = Color(0xFFFDFDFD);
   static const Color darkBackground = Color(0xFF121212);
 
   static const Color lightSurface = Color(0xFFFFFFFF);

@@ -37,9 +37,20 @@ class CartService extends BaseService {
     await prefs.remove(_kCartIdKey);
   }
 
-  // ======== Server getters used by multiple places ========
-  /// GET /api/carts/getMyCart
-  /// - لو ضيف: بيرجع null بدون ضرب API محمية.
+  Future<int?> getCurrentCartId() async {
+    // جرّب الكاش الأول
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.containsKey(_kCartIdKey)) {
+      final id = prefs.getInt(_kCartIdKey);
+      if (id != null && id > 0) return id;
+    }
+    // لو مش موجود، اسحب كرتي من السيرفر (وبيتكاش تلقائياً)
+    final raw = await _getMyCartRaw();
+    final id = raw?['id'];
+    if (id is int) return id;
+    return int.tryParse('$id');
+  }
+
   Future<Map<String, dynamic>?> _getMyCartRaw() async {
     if (await _isGuest()) return null;
 
@@ -348,5 +359,47 @@ class CartService extends BaseService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kCartIdKey);
     _cartCountController.add(0);
+  }
+
+  // ================== Checkout (PUT /api/carts) ==================
+  Future<Map<String, dynamic>> placeOrder({
+    required String paymentMethod,
+    required int shippingMethodsId,
+    required double shippingPrice,
+    required bool giftPackaging,
+    required int addressesId,
+    double tamaraFee = 0,
+    bool done = true,
+  }) async {
+    if (await _isGuest()) throw const AuthRequiredException();
+
+    final payload = <String, dynamic>{
+      "paymentMethod": paymentMethod,
+      "shippingMethodsId": shippingMethodsId,
+      "shippingPrice": shippingPrice,
+      "tamaraFee": tamaraFee,
+      "giftPackaging": giftPackaging,
+      "done": done,
+      "addressesId": addressesId,
+    };
+
+    final res = await put(ApiPaths.carts, payload);
+    final map = Map<String, dynamic>.from(res is Map ? res : {"data": res});
+
+    if (done) {
+      await clearCartProducts();
+      await _clearCachedCartId();
+      _cartCountController.add(0);
+    }
+
+    return map;
+  }
+
+  /// GET /api/carts/{id} (لو حبيتي تعرضي ملخص الطلب بعد التنفيذ)
+  Future<Map?> getCartById(int id) async {
+    if (await _isGuest()) return null;
+    final res = await get(ApiPaths.cartById(id));
+    if (res is Map) return res;
+    return {"data": res};
   }
 }

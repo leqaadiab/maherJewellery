@@ -35,7 +35,12 @@
     "biometric_login_not_set_up": "Biometric login is not set up",
     "tap_to_use_face_id": "Tap to use Face ID",
     "tap_to_use_touch_id": "Tap to use Touch ID",
-    "or_sign_in_with_email": "Or sign in with email"
+    "or_sign_in_with_email": "Or sign in with email",
+    "login_required": "You must log in first",
+    "full_name" : "Full Name",
+    "successfully_registered": "Successfully registered, please log in"
+
+
   },
   "common": {
     "submit": "Submit",
@@ -74,7 +79,8 @@
     "enter_details": "Enter Details",
     "error_occurred": "Error Occurred",
     "try_again": "Try Again",
-    "items": "items",
+    "items": "Items",
+    "item": "Item",
     "qty": "Qty",
     "copied_to_clipboard": "Copied to clipboard",
     "uploading": "Uploading...",
@@ -94,9 +100,21 @@
     "not_found_message": "The page or resource you're looking for could not be found. Please check and try again.",
     "not_found_retry": "Go Back",
     "first_name": "First Name",
-    "last_name": "Last Name"
+    "last_name": "Last Name",
+    "previous": "Previous",
+    "next": "Next",
+    "loading_data": "Loading data...",
+    "unable_to_load": "Unable to load data",
+    "loading" :  "Loading"
 
 
+  },
+  "reviews": {
+    "submit_your_review": "SUBMIT YOUR REVIEW",
+    "your_rating": "Your rating of this product:",
+    "write_review_hint": "Write your review ...",
+    "submitting": "Submitting...",
+    "submit_review": "Submit Review"
   },
   "home": {
     "error_loading": "Error loading home",
@@ -165,7 +183,8 @@
     "quantity_adjusted_to_stock": "Quantity adjusted to available stock: {quantity}",
     "by_seller": "by {seller}",
     "login_to_use_wishlist" : "Login to use Wishlist",
-    "login_to_add_to_cart":  "Login to add to Cart"
+    "login_to_add_to_cart":  "Login to add to Cart",
+    "Adding..." : "Adding..."
   },
   "category": {
     "filter": "Filter",
@@ -202,7 +221,11 @@
     "remove_item_confirm": "Remove Item",
     "remove_item_confirm_message": "Are you sure you want to remove this item from your cart?",
     "remove_coupon_confirm": "Remove Coupon",
-    "remove_coupon_confirm_message": "Are you sure you want to remove this coupon from your cart?"
+    "remove_coupon_confirm_message": "Are you sure you want to remove this coupon from your cart?",
+    "start_shopping":  "Start Shopping",
+    "order_summary" : "Order Summary",
+    "items_count": "{count} items"
+
   },
   "checkout": {
     "shipping_address": "Shipping Address",
@@ -216,7 +239,49 @@
     "service_unavailable_message": "The checkout service is temporarily unavailable. You can retry or continue shopping. If your order was placed successfully, you'll receive a confirmation email.",
     "continue_shopping": "Continue Shopping",
     "external_link": "External Link Detected",
-    "external_link_message": "This link is trying to navigate away from the checkout. Would you like to continue shopping instead?"
+    "external_link_message": "This link is trying to navigate away from the checkout. Would you like to continue shopping instead?",
+     "step_shipping": "Shipping",
+    "step_address": "Address",
+    "step_payment": "Payment",
+    "step_review": "Review",
+    "select_shipping_method": "Select a shipping method",
+    "select_delivery_address": "Select delivery address",
+    "payment_method_title": "Payment Method",
+    "payment_transfer_title": "Direct Bank Transfer",
+    "payment_transfer_subtitle": "Make a direct transfer to one of our bank accounts",
+    "payment_online_title": "Pay Now (Tamara)",
+    "payment_online_subtitle": "Credit card or Mada",
+    "payment_instalments_title": "Installments (Tamara)",
+    "payment_instalments_subtitle": "Split your purchase with no interest",
+    "gift_wrapping": "Gift Wrapping",
+    "gift_wrapping_desc": "Add a special wrapping to your order",
+    "select_instalments": "Choose number of installments",
+    "instalments_months": "{months} months",
+    "review_order": "Review Order",
+    "shipping_details": "Shipping Details",
+    "delivery_address": "Delivery Address",
+    "payment_method": "Payment Method",
+    "extra_services": "Extra Services",
+    "not_set": "Not set",
+    "subtotal": "Subtotal",
+    "shipping": "Shipping",
+    "tamara_fee": "Tamara Fee",
+    "total": "Total",
+    "select_shipping_first": "Please select a shipping method",
+    "select_address_first": "Please select a delivery address",
+    "order_received_success": "Your order has been received successfully",
+    "order_place_failed": "Unable to place order: {error}",
+    "address_unnamed": "Unnamed address",
+    "no_addresses_title": "No saved addresses",
+    "no_addresses_desc": "Please add a new address to complete your order",
+    "taxes" : "Taxes",
+    "payment_cancelled": "Payment was cancelled",
+    "pay_now_with_provider": "Pay Now ({provider})",
+    "instalments_with_provider": "Instalments ({provider})",
+    "pay_now_subtitle": "Complete payment instantly",
+    "instalments_subtitle": "Split payment into multiple months",
+    "select_instalments_for_provider": "Select instalments plan for {provider}"
+
   },
   "profile": {
     "addresses": "Addresses",
@@ -354,7 +419,10 @@
     "last_name_required": "Last Name is required",
     "phone": "Phone",
     "select_city": "Select city",
-    "company": "Company"
+    "company": "Company",
+    "add_address": "Add address",
+    "basic_info": "Basic Info",
+    "contact_info": "Contact Info"
 
 
 
@@ -368,6 +436,7 @@
     "orders_count": "{count} orders found",
     "order_number": "Order {id}",
     "order_number_label": "Order Number",
+    "order_number_copied" : "Order number copied",
     "order_date": "Order Date: {date}",
     "order_date_label": "Order Date",
     "order_details": "Order Details",
@@ -540,7 +609,8 @@
   "filter": {
     "title": "Filter",
     "clear_all": "Clear All",
-    "view_results": "View Results"
+    "view_results": "View Results",
+    "active_count": "{count} filters active"
   },
   "notifications": {
     "title": "Notifications",
@@ -553,5 +623,83 @@
     "hours_ago": "{hours} hours ago",
     "minutes_ago": "{minutes} minutes ago",
     "just_now": "Just now"
-  }
+  },
+  "currency": {
+    "sar_amount": " {amount}"
+  },
+  "your_favorite_items_are_saved_here" : "Your favorite items are saved here",
+  "tamara" : "Tamara",
+  "all_filters_cleared" : "All filters cleared",
+  "sign_in_to_review" : "Sign in to write a review",
+  "share_your_experience_with_other_customers" : "Share your experience with other customers",
+  "onboarding": {
+    "title1_1": "Discover Timeless",
+    "title2_1": "Jewelry Elegance",
+    "title1_2": "Shine with",
+    "title2_2": "Authentic Gold & Diamonds",
+    "title1_3": "Luxury You Deserve,",
+    "title2_3": "Crafted for You"
+  },
+  "editProfile": {
+    "title": "Edit Profile",
+    "section_personal_info": "Personal Information",
+    "section_security": "Security",
+
+    "label_full_name": "Full name",
+    "hint_full_name": "Enter your full name",
+    "name_required": "Please enter your name",
+
+    "label_email": "Email",
+    "hint_email": "Enter your email",
+    "invalid_email": "Please enter a valid email",
+
+    "label_new_password": "New password",
+    "hint_new_password": "Enter new password",
+
+    "label_confirm_password": "Confirm password",
+    "hint_confirm_password": "Confirm new password",
+    "confirm_password_required": "Please confirm your password",
+    "passwords_do_not_match": "Passwords do not match",
+
+    "password_min_length6": "Password must be at least 6 characters",
+    "password_strength_requirements": "Password must contain uppercase, lowercase, and numbers",
+
+    "password_requirements_title": "Password Requirements:",
+    "password_requirements_body": "• At least 8 characters\n• Contains uppercase and lowercase letters\n• Contains at least one number",
+
+    "save_changes": "Save Changes",
+
+    "success_profile": "Profile updated successfully",
+    "success_profile_and_password": "Profile and password updated successfully"
+  },
+  "errors": {
+    "invalid_url": "Invalid URL",
+    "slow_connection": "Slow connection...",
+    "failed_to_load": "Failed to load",
+    "connection_timeout": "Connection timeout",
+    "connection_failed": "Connection failed",
+    "tap_to_retry": "Tap to retry",
+    "image_load_error": "Image load error",
+    "network_error": "Network error",
+    "server_error": "Server error",
+    "loading_failed": "Loading failed",
+    "retry_attempt": "Retry attempt",
+    "max_retries_reached": "Maximum retries reached",
+    "checking_connection": "Checking connection...",
+    "poor_connection": "Poor connection detected",
+    "loading_slowly": "Loading slowly...",
+    "download_interrupted": "Download interrupted",
+    "image_corrupted": "Image corrupted",
+    "file_not_found": "Image not found",
+    "access_denied": "Access denied",
+    "too_large": "Image too large",
+    "unsupported_format": "Unsupported format"
+  },
+  "sort_set_to_default" : "Sorting is temporarily unavailable. Showing products in default order",
+  "sort_disabled" : "Sort disabled",
+    "sorting_unAvailable" : "Sorting Unavailable",
+    "try_adjusting_your_filters" : "Try adjusting your filters or search terms",
+    "something_went_wrong_while_loading_products" : "Something went wrong while loading products",
+    "colors" : "Colors",
+    "stones" : "Stones"
 }

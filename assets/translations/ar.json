@@ -4,6 +4,7 @@
     "deals_discounts": "عروض وخصومات",
     "lets_get_started": "لنبدأ",
     "back_to_homepage": "العودة إلى الصفحة الرئيسية"
+
   },
   "auth": {
     "forgot_password": "هل نسيت كلمة المرور؟",
@@ -35,7 +36,11 @@
     "biometric_login_not_set_up": "تسجيل الدخول البيومتري غير مُفعّل",
     "tap_to_use_face_id": "اضغط لاستخدام Face ID",
     "tap_to_use_touch_id": "اضغط لاستخدام Touch ID",
-    "or_sign_in_with_email": "أو سجّل الدخول بالبريد الإلكتروني"
+    "or_sign_in_with_email": "أو سجّل الدخول بالبريد الإلكتروني",
+    "login_required": "يجب تسجيل الدخول أولاً",
+    "full_name" : "الاسم الكامل",
+    "successfully_registered": "تم التسجيل بنجاح! يمكنك الآن تسجيل الدخول."
+
   },
   "common": {
     "submit": "إرسال",
@@ -75,6 +80,7 @@
     "error_occurred": "حدث خطأ",
     "try_again": "حاول مرة أخرى",
     "items": "عناصر",
+    "item": "عنصر",
     "qty": "الكمية",
     "copied_to_clipboard": "تم النسخ إلى الحافظة",
     "uploading": "جاري الرفع...",
@@ -93,7 +99,12 @@
     "not_found_message": "الصفحة أو المورد الذي تبحث عنه غير موجود. يرجى التحقق والمحاولة مرة أخرى.",
     "not_found_retry": "الرجوع",
     "first_name": "الاسم الأول",
-    "last_name": "اسم العائلة"
+    "last_name": "اسم العائلة",
+    "previous": "السابق",
+    "next": "التالي",
+    "loading_data": "جاري تحميل البيانات...",
+    "unable_to_load": "تعذر تحميل البيانات",
+    "loading": "جاري التحميل"
   },
   "home": {
     "error_loading": "حدث خطأ أثناء تحميل الصفحة الرئيسية",
@@ -162,7 +173,8 @@
     "quantity_adjusted_to_stock": "تم ضبط الكمية على المتاح بالمخزون: {quantity}",
     "by_seller": "بواسطة {seller}",
     "login_to_use_wishlist":  "سجّل الدخول لاستخدام المفضلة",
-    "login_to_add_to_cart":  "سجّل الدخول لإضافة إلى السلة"
+    "login_to_add_to_cart":  "سجّل الدخول لإضافة إلى السلة",
+    "Adding..." : "جاري الإضافة..."
   },
   "category": {
     "filter": "تصفية",
@@ -200,7 +212,11 @@
     "remove_item_confirm": "إزالة العنصر",
     "remove_item_confirm_message": "هل أنت متأكد من إزالة هذا العنصر من السلة؟",
     "remove_coupon_confirm": "إزالة القسيمة",
-    "remove_coupon_confirm_message": "هل أنت متأكد من إزالة هذه القسيمة من السلة؟"
+    "remove_coupon_confirm_message": "هل أنت متأكد من إزالة هذه القسيمة من السلة؟",
+    "start_shopping": "ابدأ التسوق",
+    "order_summary" : "ملخص الطلب",
+    "items_count": "{count} عناصر"
+
   },
   "checkout": {
     "shipping_address": "عنوان الشحن",
@@ -214,7 +230,49 @@
     "service_unavailable_message": "خدمة الدفع غير متاحة حاليًا. يمكنك إعادة المحاولة أو متابعة التسوق. إذا تم تنفيذ طلبك بنجاح، ستتلقى رسالة تأكيد على بريدك.",
     "continue_shopping": "متابعة التسوق",
     "external_link": "تم الكشف عن رابط خارجي",
-    "external_link_message": "هذا الرابط سيغادرك من صفحة الدفع. هل ترغب في متابعة التسوق بدلًا من ذلك؟"
+    "external_link_message": "هذا الرابط سيغادرك من صفحة الدفع. هل ترغب في متابعة التسوق بدلًا من ذلك؟",
+     "step_shipping": "الشحن",
+    "step_address": "العنوان",
+    "step_payment": "الدفع",
+    "step_review": "المراجعة",
+    "select_shipping_method": "اختر طريقة الشحن",
+    "select_delivery_address": "اختر عنوان التوصيل",
+    "payment_method_title": "طريقة الدفع",
+    "payment_transfer_title": "حوالة مصرفية مباشرة",
+    "payment_transfer_subtitle": "قم بإجراء حوالة مباشرة لأحد حساباتنا المصرفية",
+    "payment_online_title": "ادفع الآن (تمارا)",
+    "payment_online_subtitle": "بطاقة ائتمانية أو مدى",
+    "payment_instalments_title": "الدفع بالتقسيط (تمارا)",
+    "payment_instalments_subtitle": "قسط مشترياتك بدون فوائد",
+    "gift_wrapping": "تغليف كهدية",
+    "gift_wrapping_desc": "إضافة تغليف مميز لطلبك",
+    "select_instalments": "اختر عدد الأقساط",
+    "instalments_months": "{months} أشهر",
+    "review_order": "مراجعة الطلب",
+    "shipping_details": "تفاصيل الشحن",
+    "delivery_address": "عنوان التوصيل",
+    "payment_method": "طريقة الدفع",
+    "extra_services": "خدمات إضافية",
+    "not_set": "غير محدد",
+    "subtotal": "المجموع الفرعي",
+    "shipping": "الشحن",
+    "tamara_fee": "رسوم تمارا",
+    "total": "الإجمالي",
+    "select_shipping_first": "اختر طريقة الشحن من فضلك",
+    "select_address_first": "اختر عنوان التوصيل من فضلك",
+    "order_received_success": "تم استلام طلبك بنجاح",
+    "order_place_failed": "تعذر إتمام الطلب: {error}",
+    "address_unnamed": "عنوان غير محدد",
+    "no_addresses_title": "لا توجد عناوين محفوظة",
+    "no_addresses_desc": "يرجى إضافة عنوان جديد لإتمام الطلب",
+    "taxes" : "الضرائب",
+    "payment_cancelled": "تم إلغاء الدفع",
+    "pay_now_with_provider": "ادفع الآن ({provider})",
+    "instalments_with_provider": "أقساط ({provider})",
+    "pay_now_subtitle": "أكمل الدفع فوراً",
+    "instalments_subtitle": "قسّم المبلغ على عدة أشهر",
+    "select_instalments_for_provider": "اختر خطة الأقساط لموفر الدفع {provider}"
+
   },
   "profile": {
     "addresses": "العناوين",
@@ -351,7 +409,10 @@
     "last_name_required": "اسم العائلة مطلوب",
     "phone": "الهاتف",
     "select_city": "اختر المدينة",
-    "company": "الشركة"
+    "company": "الشركة",
+    "add_address": "إضافة عنوان",
+    "basic_info": "معلومات أساسية",
+    "contact_info": "معلومات الاتصال"
   },
   "orders": {
     "no_orders": "لم تقم بإجراء أي طلبات بعد",
@@ -361,6 +422,7 @@
     "orders_count": "تم العثور على {count} طلبًا",
     "order_number": "طلب {id}",
     "order_number_label": "رقم الطلب",
+    "order_number_copied" : "تم نسخ رقم الطلب",
     "order_date": "تاريخ الطلب: {date}",
     "order_date_label": "تاريخ الطلب",
     "order_details": "تفاصيل الطلب",
@@ -533,7 +595,8 @@
   "filter": {
     "title": "تصفية",
     "clear_all": "مسح الكل",
-    "view_results": "عرض النتائج"
+    "view_results": "عرض النتائج",
+    "active_count": "تم تفعيل {count} من عوامل التصفية"
   },
   "notifications": {
     "title": "الإشعارات",
@@ -546,5 +609,93 @@
     "hours_ago": "منذ {hours} ساعة",
     "minutes_ago": "منذ {minutes} دقيقة",
     "just_now": "الآن"
-  }
+  },
+  "currency": {
+    "sar_amount": " {amount}"
+  },
+  "your_favorite_items_are_saved_here" : "عناصر المفضلة محفوظة هنا",
+  "tamara" : "تمارا",
+  "all_filters_cleared" : "تم مسح كل عوامل التصفية",
+  "sign_in_to_review" : "سجّل الدخول لكتابة تقييم",
+  "share_your_experience_with_other_customers" : "شارك تجربتك مع العملاء الآخرين",
+
+
+  "onboarding": {
+    "title1_1": "اكتشف الجمال الخالد",
+    "title2_1": "أناقة المجوهرات",
+    "title1_2": "تألّق مع",
+    "title2_2": "الذهب والألماس الأصلي",
+    "title1_3": "الفخامة التي تستحقها،",
+    "title2_3": "صُنعت من أجلك"
+  },
+  "editProfile": {
+    "title": "تعديل الملف الشخصي",
+    "section_personal_info": "المعلومات الشخصية",
+    "section_security": "الأمان",
+
+    "label_full_name": "الاسم الكامل",
+    "hint_full_name": "أدخل اسمك الكامل",
+    "name_required": "الرجاء إدخال الاسم",
+
+    "label_email": "البريد الإلكتروني",
+    "hint_email": "أدخل بريدك الإلكتروني",
+    "invalid_email": "الرجاء إدخال بريد إلكتروني صحيح",
+
+    "label_new_password": "كلمة المرور الجديدة",
+    "hint_new_password": "أدخل كلمة المرور الجديدة",
+
+    "label_confirm_password": "تأكيد كلمة المرور",
+    "hint_confirm_password": "أكّد كلمة المرور الجديدة",
+    "confirm_password_required": "الرجاء تأكيد كلمة المرور",
+    "passwords_do_not_match": "كلمتا المرور غير متطابقتين",
+
+    "password_min_length6": "يجب ألا تقل كلمة المرور عن 6 أحرف",
+    "password_strength_requirements": "يجب أن تحتوي كلمة المرور على حروف كبيرة وصغيرة وأرقام",
+
+    "password_requirements_title": "متطلبات كلمة المرور:",
+    "password_requirements_body": "• 8 أحرف على الأقل\n• تحتوي على حروف كبيرة وصغيرة\n• تحتوي على رقم واحد على الأقل",
+
+    "save_changes": "حفظ التغييرات",
+
+    "success_profile": "تم تحديث الملف الشخصي بنجاح",
+    "success_profile_and_password": "تم تحديث الملف الشخصي وكلمة المرور بنجاح"
+  },
+  "errors": {
+    "invalid_url": "رابط غير صالح",
+    "slow_connection": "اتصال بطيء...",
+    "failed_to_load": "فشل في التحميل",
+    "connection_timeout": "انتهت مهلة الاتصال",
+    "connection_failed": "فشل الاتصال",
+    "tap_to_retry": "اضغط للمحاولة مرة أخرى",
+    "image_load_error": "خطأ في تحميل الصورة",
+    "network_error": "خطأ في الشبكة",
+    "server_error": "خطأ في الخادم",
+    "loading_failed": "فشل التحميل",
+    "retry_attempt": "محاولة إعادة",
+    "max_retries_reached": "تم الوصول للحد الأقصى من المحاولات",
+    "checking_connection": "جاري فحص الاتصال...",
+    "poor_connection": "تم اكتشاف اتصال ضعيف",
+    "loading_slowly": "تحميل بطيء...",
+    "download_interrupted": "تم قطع التحميل",
+    "image_corrupted": "الصورة تالفة",
+    "file_not_found": "الصورة غير موجودة",
+    "access_denied": "تم رفض الوصول",
+    "too_large": "الصورة كبيرة جداً",
+    "unsupported_format": "تنسيق غير مدعوم"
+  },
+  "reviews": {
+    "submit_your_review": "أرسل تقييمك",
+    "your_rating": "تقييمك لهذا المنتج:",
+    "write_review_hint": "اكتب تقييمك ...",
+    "submitting": "جاري الإرسال...",
+    "submit_review": "إرسال التقييم"
+  },
+  "sort_set_to_default" : "الترتيب غير متاح مؤقتًا. عرض المنتجات بالترتيب الافتراضي.",
+  "sort_disabled" : "الترتيب معطل",
+  "sorting_unAvailable" : "الترتيب غير متاح في الوقت الحالي",
+  "try_adjusting_your_filters" : "حاول تعديل عوامل التصفية",
+  "something_went_wrong_while_loading_products" : "حدث خطأ ما أثناء تحميل المنتجات",
+  "colors" : "الألوان",
+  "stones" : "الأحجار"
+
 }

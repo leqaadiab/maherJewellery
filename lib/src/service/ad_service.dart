@@ -72,7 +72,7 @@ class AdService extends BaseService {
     if (d is List) return d;
 
     if (d is Map) {
-      return d.values.where((v) => v is Map).cast<Map>().toList();
+      return d.values.whereType<Map>().cast<Map>().toList();
     }
     return const [];
   }

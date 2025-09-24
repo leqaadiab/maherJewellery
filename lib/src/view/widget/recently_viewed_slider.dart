@@ -7,6 +7,8 @@ import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/view/screen/product_detail_screen.dart';
 
+import '../../utils/app_network_image.dart';
+
 class RecentlyViewedSlider extends StatefulWidget {
   const RecentlyViewedSlider({super.key});
 
@@ -141,7 +143,7 @@ class RecentlyViewedSliderState extends State<RecentlyViewedSlider> {
                       ),
                     ),
                     clipBehavior: Clip.antiAlias,
-                    child: Image.network(
+                    child: AppNetworkImage(
                       product['image'],
                       fit: BoxFit.cover,
                       errorBuilder: (context, error, stackTrace) {

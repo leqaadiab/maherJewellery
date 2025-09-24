@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,13 +17,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 class BaseService {
   static String get baseUrl => AppConfig.apiBaseUrl;
 
-  /// helper لمعرفة هل عندنا توكن أم لا
   static Future<bool> hasToken() async {
     final t = await TokenService.getToken();
     return t != null && t.isNotEmpty;
   }
 
-  // زي الأوريجينال: كل Service بياخد Client خاص بيه من المصنع
   final http.Client _client = HttpClientFactory.create();
 
   Future<Map<String, String>> _getHeaders({bool includeAuth = true}) async {
@@ -37,7 +36,6 @@ class BaseService {
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
-      // لتفادي مشاكل السيرفر مع keep-alive/gzip:
       'Connection': 'close',
       'Accept-Encoding': 'identity',
       'X-CURRENCY': (currency?['title'] ?? '').toString(),
@@ -54,20 +52,15 @@ class BaseService {
     return headers;
   }
 
-  // نفس اللوجيك القديم + استثناء واضح لطلبات GET بدون توكن (تصفح ضيف)
   Future<dynamic> _handleResponse(
     http.Response response, {
     required String method,
     required bool hadAuthHeader,
   }) async {
-    // 401:
     if (response.statusCode == 401) {
-      // ضيف: GET بدون Authorization → لا توجيه، رجّعي شكل آمن
       if (method.toUpperCase() == 'GET' && !hadAuthHeader) {
         return {'data': []};
       }
-
-      // عندنا توكن/أو طلب تعديل → عُدّي للسلوك السابق
       final token = await TokenService.getToken();
       if (token != null && token.isNotEmpty) {
         await TokenService.deleteToken();
@@ -112,10 +105,8 @@ class BaseService {
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
       try {
-        final decoded = json.decode(response.body);
-        return decoded;
+        return json.decode(response.body);
       } on FormatException {
-        // Non-JSON
         return response.body;
       }
     } else {
@@ -133,29 +124,32 @@ class BaseService {
     }
   }
 
-  // ===== إعادة محاولة تلقائية عند أخطاء متقطعة =====
+  // ================== Retry + Timeout ==================
   Future<http.Response> _withRetry(
     Future<http.Response> Function() send,
   ) async {
     try {
-      final res = await send().timeout(const Duration(seconds: 20));
+      // أقصى وقت 12 ثانية بدل 20 عشان الأداء
+      final res = await send().timeout(const Duration(seconds: 12));
       return res;
+    } on TimeoutException {
+      throw Exception("Connection timed out. Please try again.");
     } on http.ClientException catch (e) {
       final msg = e.message.toLowerCase();
       if (msg.contains('connection closed before full header was received')) {
-        final retry = await send().timeout(const Duration(seconds: 20));
+        final retry = await send().timeout(const Duration(seconds: 12));
         return retry;
       }
       rethrow;
     } on SocketException {
-      final retry = await send().timeout(const Duration(seconds: 20));
+      final retry = await send().timeout(const Duration(seconds: 12));
       return retry;
     }
   }
 
-  // ================== واجهات الاستدعاء ==================
+  // ================== Endpoints ==================
   Future<dynamic> get(String endpoint) async {
-    final headers = await _getHeaders(); // includeAuth=true
+    final headers = await _getHeaders();
     final hadAuthHeader = headers.containsKey('Authorization');
     final uri = Uri.parse('$baseUrl$endpoint');
     final response = await _withRetry(() => _client.get(uri, headers: headers));

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../utils/app_network_image.dart';
+
 enum SlideType { image, video }
 
 class HeroSlide {
@@ -109,8 +111,9 @@ class _HeroCarouselState extends State<HeroCarousel>
     _autoTimer?.cancel();
     _autoTimer = Timer.periodic(widget.autoPlayInterval, (_) {
       if (_userTouching || !_pageController.hasClients) return;
-      if (widget.pausePageAutoPlayOnVideo && _activeSlideIsVideo)
+      if (widget.pausePageAutoPlayOnVideo && _activeSlideIsVideo) {
         return; // stay on video
+      }
       _goToNextPage();
     });
   }
@@ -412,7 +415,7 @@ class _SlideMediaState extends State<_SlideMedia>
 
     if (widget.slide.type == SlideType.image) {
       if (_isNetwork) {
-        return Image.network(
+        return AppNetworkImage(
           widget.slide.source,
           width: widget.width,
           height: widget.height,

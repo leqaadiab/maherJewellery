@@ -1,3 +1,4 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:martfury/src/service/profile_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
@@ -20,8 +21,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   final _phoneController = TextEditingController();
   final _dobController = TextEditingController();
   final _newPasswordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+
+  final _nameFocus = FocusNode();
+  final _emailFocus = FocusNode();
+  final _phoneFocus = FocusNode();
+  final _dobFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+  final _confirmPasswordFocus = FocusNode();
 
   bool _isLoading = false;
+  bool _showPassword = false;
+  bool _showConfirmPassword = false;
   String? _error;
   final ProfileService _profileService = ProfileService();
 
@@ -47,6 +58,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         _dobController.text = rawDob;
       }
     }
+
+    // Re-validate confirm password when password changes
+    _newPasswordController.addListener(() {
+      if (_confirmPasswordController.text.isNotEmpty) {
+        _formKey.currentState?.validate();
+      }
+    });
   }
 
   @override
@@ -56,7 +74,44 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     _phoneController.dispose();
     _dobController.dispose();
     _newPasswordController.dispose();
+    _confirmPasswordController.dispose();
+    _nameFocus.dispose();
+    _emailFocus.dispose();
+    _phoneFocus.dispose();
+    _dobFocus.dispose();
+    _passwordFocus.dispose();
+    _confirmPasswordFocus.dispose();
     super.dispose();
+  }
+
+  String? _validatePassword(String? value) {
+    if (value == null || value.isEmpty) return null; // Optional field
+    if (value.length < 6) {
+      return tr('editProfile.password_min_length6');
+    }
+    if (!_isStrongPassword(value)) {
+      return tr('editProfile.password_strength_requirements');
+    }
+    return null;
+  }
+
+  String? _validateConfirmPassword(String? value) {
+    final password = _newPasswordController.text;
+    if (password.isEmpty && (value == null || value.isEmpty)) {
+      return null; // Both empty is OK
+    }
+    if (password.isNotEmpty && (value == null || value.isEmpty)) {
+      return tr('editProfile.confirm_password_required');
+    }
+    if (value != password) {
+      return tr('editProfile.passwords_do_not_match');
+    }
+    return null;
+  }
+
+  bool _isStrongPassword(String password) {
+    return password.length >= 8 &&
+        RegExp(r'^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)').hasMatch(password);
   }
 
   Future<void> _updateProfile() async {
@@ -92,12 +147,31 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
       if (!mounted) return;
 
-      // Keep current avatar if API doesn't return one
       final result = {
         ...updated,
         'avatar': updated['avatar'] ?? widget.profileData['avatar'],
+        'fullName':
+            updated['fullName'] ??
+            updated['name'] ??
+            _nameController.text.trim(),
+        'email': updated['email'] ?? _emailController.text.trim(),
       };
 
+      // Success snackbar
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _newPasswordController.text.trim().isNotEmpty
+                ? tr('editProfile.success_profile_and_password')
+                : tr('editProfile.success_profile'),
+          ),
+          backgroundColor: Colors.green,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+      );
+
+      // Return updated data
       Navigator.pop(context, result);
     } catch (e) {
       if (!mounted) return;
@@ -111,71 +185,112 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     }
   }
 
-  Future<void> _updateAvatar() async {
-    // Current API does not support avatar upload in ProfileService.
-    // Show a friendly message instead of trying to upload.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Avatar upload is not available in this API.'),
-        backgroundColor: Colors.black87,
+  Widget _buildSectionTitle(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        title,
+        style: kAppTextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+          color: AppColors.getPrimaryTextColor(context),
+        ),
       ),
     );
+  }
 
-    // If/when your API adds an endpoint, you can uncomment this
-    // and handle the returned data.
-    /*
-    try {
-      final picker = ImagePicker();
-      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-      if (image == null) return;
-
-      setState(() => _isLoading = true);
-
-      final updatedData = await _profileService.updateAvatar(File(image.path));
-
-      if (!mounted) return;
-      setState(() {
-        widget.profileData['avatar'] = updatedData['avatar'];
-      });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Avatar updated successfully'),
-          backgroundColor: Colors.green,
+  Widget _buildInputField({
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required String hint,
+    TextInputType keyboardType = TextInputType.text,
+    bool obscureText = false,
+    Widget? suffixIcon,
+    String? Function(String?)? validator,
+    VoidCallback? onFieldSubmitted,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: kAppTextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: AppColors.getPrimaryTextColor(context),
+          ),
         ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: Colors.red[700],
+        const SizedBox(height: 8),
+        TextFormField(
+          controller: controller,
+          focusNode: focusNode,
+          keyboardType: keyboardType,
+          obscureText: obscureText,
+          validator: validator,
+          onFieldSubmitted: (_) => onFieldSubmitted?.call(),
+          style: kAppTextStyle(
+            fontSize: 16,
+            color: AppColors.getPrimaryTextColor(context),
+          ),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: kAppTextStyle(
+              color: AppColors.getHintTextColor(context),
+            ),
+            suffixIcon: suffixIcon,
+            filled: true,
+            fillColor:
+                Theme.of(context).brightness == Brightness.dark
+                    ? AppColors.darkSurface
+                    : Colors.grey[100],
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: AppColors.primary, width: 2),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Colors.red),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Colors.red, width: 2),
+            ),
+            contentPadding: const EdgeInsets.all(16),
+          ),
         ),
-      );
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-    */
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final avatarUrl =
-        (widget.profileData['avatar'] ?? widget.profileData['image'] ?? '')
-            .toString();
-
     return Scaffold(
       backgroundColor: AppColors.getBackgroundColor(context),
       appBar: AppBar(
         backgroundColor: AppColors.primary,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.black),
+          onPressed: () => Navigator.pop(context),
+        ),
         title: Text(
-          'Edit Profile',
+          tr('editProfile.title'),
           style: kAppTextStyle(
             fontSize: 18,
             fontWeight: FontWeight.bold,
             color: Colors.black,
           ),
         ),
+        centerTitle: false,
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -186,273 +301,167 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             children: [
               if (_error != null) ...[
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppColors.error.withAlpha(0x1A),
-                    borderRadius: BorderRadius.circular(8),
+                    color: Colors.red.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: Colors.red.withValues(alpha: 0.3),
+                    ),
                   ),
-                  child: Text(
-                    _error!,
-                    style: kAppTextStyle(color: AppColors.error, fontSize: 14),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error_outline, color: Colors.red),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          _error!,
+                          style: kAppTextStyle(color: Colors.red, fontSize: 14),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 24),
               ],
-              // Center(
-              //   child: Column(
-              //     children: [
-              //       GestureDetector(
-              //         onTap: _isLoading ? null : _updateAvatar,
-              //         child: Stack(
-              //           children: [
-              //             Container(
-              //               width: 100,
-              //               height: 100,
-              //               decoration: BoxDecoration(
-              //                 shape: BoxShape.circle,
-              //                 border: Border.all(
-              //                   color: AppColors.primary,
-              //                   width: 2,
-              //                 ),
-              //                 color: Colors.white,
-              //                 image:
-              //                     avatarUrl.isNotEmpty
-              //                         ? DecorationImage(
-              //                           image: NetworkImage(avatarUrl),
-              //                           fit: BoxFit.cover,
-              //                         )
-              //                         : null,
-              //               ),
-              //               child:
-              //                   avatarUrl.isEmpty
-              //                       ? const Icon(Icons.person, size: 48)
-              //                       : null,
-              //             ),
-              //             Positioned(
-              //               right: 0,
-              //               bottom: 0,
-              //               child: Container(
-              //                 padding: const EdgeInsets.all(8),
-              //                 decoration: const BoxDecoration(
-              //                   color: Colors.black,
-              //                   shape: BoxShape.circle,
-              //                 ),
-              //                 child: const Icon(
-              //                   Icons.edit,
-              //                   color: Colors.white,
-              //                   size: 20,
-              //                 ),
-              //               ),
-              //             ),
-              //           ],
-              //         ),
-              //       ),
-              //       const SizedBox(height: 16),
-              //       Text(
-              //         'Tap to change profile picture',
-              //         style: kAppTextStyle(
-              //           fontSize: 14,
-              //           color: AppColors.getSecondaryTextColor(context),
-              //         ),
-              //       ),
-              //     ],
-              //   ),
-              // ),
-              // const SizedBox(height: 32),
+
+              // Personal Information Section
+              _buildSectionTitle(tr('editProfile.section_personal_info')),
+              const SizedBox(height: 16),
 
               // Full name
-              Text(
-                'Full name',
-                style: kAppTextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
+              _buildInputField(
+                label: tr('editProfile.label_full_name'),
                 controller: _nameController,
-                style: kAppTextStyle(
-                  fontSize: 16,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-                decoration: _inputDecoration(context, 'Enter your full name'),
+                focusNode: _nameFocus,
+                hint: tr('editProfile.hint_full_name'),
                 validator:
                     (v) =>
                         v == null || v.trim().isEmpty
-                            ? 'Please enter your name'
+                            ? tr('editProfile.name_required')
                             : null,
+                onFieldSubmitted:
+                    () => FocusScope.of(context).requestFocus(_emailFocus),
               ),
 
-              const SizedBox(height: 24),
-              // Email (optional)
-              Text(
-                'Email',
-                style: kAppTextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
+              const SizedBox(height: 20),
+
+              // Email
+              _buildInputField(
+                label: tr('editProfile.label_email'),
                 controller: _emailController,
+                focusNode: _emailFocus,
+                hint: tr('editProfile.hint_email'),
                 keyboardType: TextInputType.emailAddress,
-                style: kAppTextStyle(
-                  fontSize: 16,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-                decoration: _inputDecoration(context, 'Enter your email'),
                 validator: (value) {
                   if (value != null && value.trim().isNotEmpty) {
                     final ok = RegExp(
                       r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$',
                     ).hasMatch(value.trim());
-                    if (!ok) return 'Please enter a valid email';
+                    if (!ok) return tr('editProfile.invalid_email');
                   }
                   return null;
                 },
+                onFieldSubmitted:
+                    () => FocusScope.of(context).requestFocus(_phoneFocus),
               ),
+
+              const SizedBox(height: 20),
+
+              // (Optional future fields: phone, dob)
               const SizedBox(height: 24),
 
-              // New password (optional)
-              Text(
-                'New password (optional)',
-                style: kAppTextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.getPrimaryTextColor(context),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
+              // Security Section
+              _buildSectionTitle(tr('editProfile.section_security')),
+
+              const SizedBox(height: 16),
+
+              // New Password
+              _buildInputField(
+                label: tr('editProfile.label_new_password'),
                 controller: _newPasswordController,
-                obscureText: true,
-                style: kAppTextStyle(
-                  fontSize: 16,
-                  color: AppColors.getPrimaryTextColor(context),
+                focusNode: _passwordFocus,
+                hint: tr('editProfile.hint_new_password'),
+                obscureText: !_showPassword,
+                validator: _validatePassword,
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _showPassword ? Icons.visibility : Icons.visibility_off,
+                    color: AppColors.getSecondaryTextColor(context),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _showPassword = !_showPassword;
+                    });
+                  },
                 ),
-                decoration: _inputDecoration(context, 'Enter a new password'),
-                validator: (v) {
-                  if (v != null && v.isNotEmpty && v.length < 6) {
-                    return 'Password must be at least 6 characters';
-                  }
-                  return null;
-                },
+                onFieldSubmitted:
+                    () => FocusScope.of(
+                      context,
+                    ).requestFocus(_confirmPasswordFocus),
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
 
-              // const SizedBox(height: 24),
-
-              // Phone (optional)
-              // Text(
-              //   'Phone',
-              //   style: kAppTextStyle(
-              //     fontSize: 14,
-              //     fontWeight: FontWeight.w500,
-              //     color: AppColors.getPrimaryTextColor(context),
-              //   ),
-              // ),
-              // const SizedBox(height: 8),
-              // TextFormField(
-              //   controller: _phoneController,
-              //   keyboardType: TextInputType.phone,
-              //   style: kAppTextStyle(
-              //     fontSize: 16,
-              //     color: AppColors.getPrimaryTextColor(context),
-              //   ),
-              //   decoration: _inputDecoration(
-              //     context,
-              //     'Enter your phone number',
-              //   ),
-              // ),
-
-              // const SizedBox(height: 24),
-              //
-              // DOB (optional)
-              // Text(
-              //   'Date of Birth',
-              //   style: kAppTextStyle(
-              //     fontSize: 14,
-              //     fontWeight: FontWeight.w500,
-              //     color: AppColors.getPrimaryTextColor(context),
-              //   ),
-              // ),
-
-              /* const SizedBox(height: 8),
-              TextFormField(
-                controller: _dobController,
-                readOnly: true,
-                keyboardType: TextInputType.datetime,
-                style: kAppTextStyle(
-                  fontSize: 16,
-                  color: AppColors.getPrimaryTextColor(context),
+              // Confirm Password
+              _buildInputField(
+                label: tr('editProfile.label_confirm_password'),
+                controller: _confirmPasswordController,
+                focusNode: _confirmPasswordFocus,
+                hint: tr('editProfile.hint_confirm_password'),
+                obscureText: !_showConfirmPassword,
+                validator: _validateConfirmPassword,
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _showConfirmPassword
+                        ? Icons.visibility
+                        : Icons.visibility_off,
+                    color: AppColors.getSecondaryTextColor(context),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _showConfirmPassword = !_showConfirmPassword;
+                    });
+                  },
                 ),
-                decoration: _inputDecoration(
-                  context,
-                  'Select date of birth',
-                ).copyWith(
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      Icons.calendar_today,
-                      color: AppColors.getSecondaryTextColor(context),
-                    ),
-                    onPressed: () async {
-                      final init =
-                          _dobController.text.isNotEmpty
-                              ? DateTime.tryParse(_dobController.text) ??
-                                  DateTime.now()
-                              : DateTime.now();
-                      final date = await showDatePicker(
-                        context: context,
-                        initialDate: init,
-                        firstDate: DateTime(1900),
-                        lastDate: DateTime.now(),
-                        builder: (context, child) {
-                          return Theme(
-                            data: Theme.of(context).copyWith(
-                              colorScheme: const ColorScheme.light(
-                                primary: AppColors.primary,
-                              ),
-                            ),
-                            child: child!,
-                          );
-                        },
-                      );
-                      if (date != null) {
-                        _dobController.text =
-                            '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-                        setState(() {});
-                      }
-                    },
+              ),
+
+              const SizedBox(height: 12),
+
+              // Password requirements
+              if (_newPasswordController.text.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tr('editProfile.password_requirements_title'),
+                        style: kAppTextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.getPrimaryTextColor(context),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        tr('editProfile.password_requirements_body'),
+                        style: kAppTextStyle(
+                          fontSize: 11,
+                          color: AppColors.getSecondaryTextColor(context),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                validator: (value) {
-                  if (value != null && value.isNotEmpty) {
-                    final rx = RegExp(
-                      r'^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$',
-                    );
-                    if (!rx.hasMatch(value)) {
-                      return 'Please enter a valid date in YYYY-MM-DD format';
-                    }
-                    try {
-                      final d = DateTime.parse(value);
-                      if (d.isAfter(DateTime.now())) {
-                        return 'Date of birth cannot be in the future';
-                      }
-                      if (d.isBefore(DateTime(1900))) {
-                        return 'Date of birth must be after 1900';
-                      }
-                    } catch (_) {
-                      return 'Please enter a valid date';
-                    }
-                  }
-                  return null;
-                },
-              ),*/
+
               const SizedBox(height: 32),
 
+              // Save Button
               SizedBox(
                 width: double.infinity,
                 height: 56,
@@ -463,7 +472,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     foregroundColor: Colors.black,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    disabledBackgroundColor: AppColors.primary.withValues(
+                      alpha: 0.6,
                     ),
                   ),
                   child:
@@ -477,7 +489,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             ),
                           )
                           : Text(
-                            'Save Changes',
+                            tr('editProfile.save_changes'),
                             style: kAppTextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w600,
@@ -486,27 +498,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                           ),
                 ),
               ),
+
+              const SizedBox(height: 16),
             ],
           ),
         ),
       ),
-    );
-  }
-
-  InputDecoration _inputDecoration(BuildContext context, String hint) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: kAppTextStyle(color: AppColors.getHintTextColor(context)),
-      filled: true,
-      fillColor:
-          Theme.of(context).brightness == Brightness.dark
-              ? AppColors.darkSurface
-              : Colors.grey[100],
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide.none,
-      ),
-      contentPadding: const EdgeInsets.all(16),
     );
   }
 }

@@ -3,28 +3,24 @@ import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart' hide Trans;
 import 'package:martfury/core/app_config.dart';
 import 'package:martfury/src/controller/theme_controller.dart';
 import 'package:martfury/src/model/currency.dart';
-// تم حذف: import 'package:martfury/src/model/language.dart';
 import 'package:martfury/src/service/auth_service.dart';
 import 'package:martfury/src/service/biometric_service.dart';
 import 'package:martfury/src/service/compare_service.dart';
 import 'package:martfury/src/service/currency_change_service.dart';
 import 'package:martfury/src/service/currency_service.dart';
-// تم حذف: import 'package:martfury/src/service/language_change_service.dart';
-// تم حذف: import 'package:martfury/src/service/language_service.dart';
 import 'package:martfury/src/service/profile_service.dart';
 import 'package:martfury/src/service/token_service.dart';
 import 'package:martfury/src/theme/app_colors.dart';
 import 'package:martfury/src/theme/app_fonts.dart';
-// تم حذف: import 'package:martfury/src/utils/restart_widget.dart';
 import 'package:martfury/src/view/screen/edit_profile_screen.dart';
 import 'package:martfury/src/view/screen/manage_address_screen.dart';
 import 'package:martfury/src/view/screen/orders_screen.dart';
-import 'package:martfury/src/view/screen/settings_screen.dart';
 import 'package:martfury/src/view/screen/sign_in_screen.dart';
 import 'package:martfury/src/view/screen/webview_screen.dart';
 import 'package:martfury/src/view/screen/wishlist_screen.dart';
@@ -39,7 +35,8 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileScreenState extends State<ProfileScreen>
+    with TickerProviderStateMixin {
   bool _isLoading = true;
   String? _error;
   Map<String, dynamic>? _profileData;
@@ -48,12 +45,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
   int _wishlistCount = 0;
   StreamSubscription<int>? _compareCountSubscription;
   StreamSubscription<int>? _wishlistCountSubscription;
+
   final CurrencyService _currencyService = CurrencyService();
   final ProfileService _profileService = ProfileService();
+
+  // Animation controllers
+  late AnimationController _headerAnimationController;
+  late AnimationController _contentAnimationController;
+  late Animation<double> _headerSlideAnimation;
+  late Animation<double> _fadeAnimation;
+  late Animation<Offset> _slideAnimation;
 
   @override
   void initState() {
     super.initState();
+    _initializeAnimations();
     _loadProfile();
     _loadCompareCount();
     _loadWishlistCount();
@@ -61,8 +67,46 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _setupWishlistCountListener();
   }
 
+  void _initializeAnimations() {
+    _headerAnimationController = AnimationController(
+      duration: const Duration(milliseconds: 800),
+      vsync: this,
+    );
+
+    _contentAnimationController = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    );
+
+    _headerSlideAnimation = Tween<double>(begin: -100.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: _headerAnimationController,
+        curve: Curves.easeOutBack,
+      ),
+    );
+
+    _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _contentAnimationController,
+        curve: Curves.easeOutCubic,
+      ),
+    );
+
+    _slideAnimation = Tween<Offset>(
+      begin: const Offset(0, 0.3),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _contentAnimationController,
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
   @override
   void dispose() {
+    _headerAnimationController.dispose();
+    _contentAnimationController.dispose();
     _compareCountSubscription?.cancel();
     _wishlistCountSubscription?.cancel();
     super.dispose();
@@ -143,7 +187,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         }
       } catch (_) {}
 
-      // Profile (لو فيه توكن)
+      // Profile
       final token = await TokenService.getToken();
       if (token != null && token.isNotEmpty) {
         try {
@@ -177,6 +221,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         setState(() {
           _isLoading = false;
         });
+        // Start animations after loading
+        _headerAnimationController.forward();
+        _contentAnimationController.forward();
       }
     } catch (e) {
       if (mounted) {
@@ -189,6 +236,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _showCurrencySelection() async {
+    HapticFeedback.mediumImpact();
     final currencies = await _currencyService.getCurrencies();
     if (!mounted) return;
 
@@ -211,39 +259,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
       });
       await CurrencyService.saveSelectedCurrency(selectedCurrency);
 
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder:
-            (context) => AlertDialog(
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                  Text('profile.updating_currency'.tr()),
-                ],
-              ),
-            ),
-      );
+      _showModernLoadingDialog('profile.updating_currency'.tr());
 
       try {
         await _refreshAppWithNewCurrency();
         if (!mounted) return;
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('profile.currency_updated_successfully'.tr()),
-            backgroundColor: Colors.green,
-          ),
+        _showModernSnackBar(
+          'profile.currency_updated_successfully'.tr(),
+          AppColors.success,
+          Icons.check_circle_rounded,
         );
       } catch (e) {
         if (!mounted) return;
         Navigator.of(context).pop();
-        // fallback بسيط بدون Restart
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(e.toString())));
+        _showModernSnackBar(
+          e.toString(),
+          AppColors.error,
+          Icons.error_outline_rounded,
+        );
       }
     }
   }
@@ -255,6 +289,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _showLanguageSelection() async {
+    HapticFeedback.mediumImpact();
     final current = context.locale;
 
     await showModalBottomSheet<Locale>(
@@ -262,62 +297,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder:
-          (context) => Container(
-            margin: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.getSurfaceColor(context),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(24),
+          (context) => _buildModernBottomSheet(
+            title: 'profile.select_language'.tr(),
+            children: [
+              _buildLanguageOption(
+                context: context,
+                title: 'profile.english'.tr(),
+                icon: Icons.language_rounded,
+                locale: const Locale('en'),
+                isSelected: current.languageCode == 'en',
               ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Handle bar
-                Container(
-                  margin: const EdgeInsets.only(top: 12),
-                  width: 40,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: AppColors.getSecondaryTextColor(
-                      context,
-                    ).withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(2.5),
-                  ),
-                ),
-                // Title
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    'profile.select_language'.tr(),
-                    style: kAppTextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.getPrimaryTextColor(context),
-                    ),
-                  ),
-                ),
-                const Divider(height: 1),
-
-                // Options (same look & feel as theme options)
-                _buildLanguageOption(
-                  context: context,
-                  title: 'profile.english'.tr(),
-                  icon: Icons.language,
-                  locale: const Locale('en'),
-                  isSelected: current.languageCode == 'en',
-                ),
-                _buildLanguageOption(
-                  context: context,
-                  title: 'profile.arabic'.tr(),
-                  icon: Icons.language,
-                  locale: const Locale('ar'),
-                  isSelected: current.languageCode == 'ar',
-                ),
-
-                SizedBox(height: MediaQuery.of(context).padding.bottom + 16),
-              ],
-            ),
+              _buildLanguageOption(
+                context: context,
+                title: 'profile.arabic'.tr(),
+                icon: Icons.language_rounded,
+                locale: const Locale('ar'),
+                isSelected: current.languageCode == 'ar',
+              ),
+            ],
           ),
     );
   }
@@ -329,58 +326,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required Locale locale,
     required bool isSelected,
   }) {
-    return InkWell(
+    return _buildOptionTile(
+      title: title,
+      icon: icon,
+      isSelected: isSelected,
       onTap: () async {
-        // close sheet first for snappier UX
+        HapticFeedback.selectionClick();
         Navigator.of(context).pop();
-
-        // change locale immediately (no app restart)
         await context.setLocale(locale);
-        Get.updateLocale(locale); // if any GetX widgets rely on it
+        Get.updateLocale(locale);
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'profile.language_updated_successfully'.tr(),
-                style: kAppTextStyle(),
-              ),
-            ),
+          _showModernSnackBar(
+            'profile.language_updated_successfully'.tr(),
+            AppColors.success,
+            Icons.check_circle_rounded,
           );
-          setState(() {}); // refresh current screen texts if needed
+          setState(() {});
         }
       },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              color:
-                  isSelected
-                      ? AppColors.primary
-                      : AppColors.getSecondaryTextColor(context),
-              size: 24,
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                title,
-                style: kAppTextStyle(
-                  fontSize: 16,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                  color:
-                      isSelected
-                          ? AppColors.primary
-                          : AppColors.getPrimaryTextColor(context),
-                ),
-              ),
-            ),
-            if (isSelected)
-              const Icon(Icons.check, color: AppColors.primary, size: 20),
-          ],
-        ),
-      ),
     );
   }
 
@@ -390,6 +354,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           : 'profile.english'.tr();
 
   Future<void> _showThemeSelection() async {
+    HapticFeedback.mediumImpact();
     final themeController = Get.find<ThemeController>();
 
     await showModalBottomSheet<ThemeMode>(
@@ -397,63 +362,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder:
-          (context) => Container(
-            margin: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.getSurfaceColor(context),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(24),
+          (context) => _buildModernBottomSheet(
+            title: 'profile.select_theme'.tr(),
+            children: [
+              _buildThemeOption(
+                'profile.theme_light'.tr(),
+                Icons.light_mode_rounded,
+                ThemeMode.light,
+                themeController.themeMode == ThemeMode.light,
               ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Handle bar
-                Container(
-                  margin: const EdgeInsets.only(top: 12),
-                  width: 40,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: AppColors.getSecondaryTextColor(
-                      context,
-                    ).withValues(alpha: 0.3),
-                    borderRadius: BorderRadius.circular(2.5),
-                  ),
-                ),
-                // Title
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                    'profile.select_theme'.tr(),
-                    style: kAppTextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.getPrimaryTextColor(context),
-                    ),
-                  ),
-                ),
-                const Divider(height: 1),
-                _buildThemeOption(
-                  'profile.theme_light'.tr(),
-                  Icons.light_mode,
-                  ThemeMode.light,
-                  themeController.themeMode == ThemeMode.light,
-                ),
-                _buildThemeOption(
-                  'profile.theme_dark'.tr(),
-                  Icons.dark_mode,
-                  ThemeMode.dark,
-                  themeController.themeMode == ThemeMode.dark,
-                ),
-                _buildThemeOption(
-                  'profile.theme_system'.tr(),
-                  Icons.brightness_auto,
-                  ThemeMode.system,
-                  themeController.themeMode == ThemeMode.system,
-                ),
-                SizedBox(height: MediaQuery.of(context).padding.bottom + 16),
-              ],
-            ),
+              _buildThemeOption(
+                'profile.theme_dark'.tr(),
+                Icons.dark_mode_rounded,
+                ThemeMode.dark,
+                themeController.themeMode == ThemeMode.dark,
+              ),
+              _buildThemeOption(
+                'profile.theme_system'.tr(),
+                Icons.brightness_auto_rounded,
+                ThemeMode.system,
+                themeController.themeMode == ThemeMode.system,
+              ),
+            ],
           ),
     );
   }
@@ -466,43 +396,241 @@ class _ProfileScreenState extends State<ProfileScreen> {
   ) {
     final themeController = Get.find<ThemeController>();
 
-    return InkWell(
+    return _buildOptionTile(
+      title: title,
+      icon: icon,
+      isSelected: isSelected,
       onTap: () async {
+        HapticFeedback.selectionClick();
         await themeController.setThemeMode(mode);
         if (mounted) {
           Navigator.of(context).pop();
         }
       },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
+    );
+  }
+
+  Widget _buildModernBottomSheet({
+    required String title,
+    required List<Widget> children,
+  }) {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.getCardBackgroundColor(context),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.1),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Handle bar
+          Container(
+            margin: const EdgeInsets.only(top: 12),
+            width: 40,
+            height: 4,
+            decoration: BoxDecoration(
+              color: AppColors.getHintTextColor(context),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          // Title
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              title,
+              style: kAppTextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: AppColors.getPrimaryTextColor(context),
+              ),
+            ),
+          ),
+          // Divider
+          Container(
+            height: 1,
+            color: AppColors.getBorderColor(context),
+            margin: const EdgeInsets.symmetric(horizontal: 24),
+          ),
+          // Options
+          ...children,
+          SizedBox(height: MediaQuery.of(context).padding.bottom + 16),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOptionTile({
+    required String title,
+    required IconData icon,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          decoration: BoxDecoration(
+            color:
+                isSelected
+                    ? AppColors.primary.withValues(alpha: 0.1)
+                    : Colors.transparent,
+            borderRadius: BorderRadius.circular(16),
+            border:
+                isSelected
+                    ? Border.all(
+                      color: AppColors.primary.withValues(alpha: 0.3),
+                    )
+                    : null,
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color:
+                      isSelected
+                          ? AppColors.primary.withValues(alpha: 0.2)
+                          : AppColors.getHintTextColor(
+                            context,
+                          ).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  icon,
+                  color:
+                      isSelected
+                          ? AppColors.primary
+                          : AppColors.getSecondaryTextColor(context),
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  title,
+                  style: kAppTextStyle(
+                    fontSize: 16,
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                    color:
+                        isSelected
+                            ? AppColors.primary
+                            : AppColors.getPrimaryTextColor(context),
+                  ),
+                ),
+              ),
+              if (isSelected)
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.check_rounded,
+                    color: Colors.white,
+                    size: 16,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showModernLoadingDialog(String message) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder:
+          (context) => AlertDialog(
+            backgroundColor: AppColors.getCardBackgroundColor(context),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            content: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withValues(alpha: 0.1),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const CircularProgressIndicator(
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        AppColors.primary,
+                      ),
+                      strokeWidth: 3,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Text(
+                    message,
+                    style: kAppTextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.getPrimaryTextColor(context),
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+    );
+  }
+
+  void _showModernSnackBar(
+    String message,
+    Color backgroundColor,
+    IconData icon,
+  ) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
           children: [
-            Icon(
-              icon,
-              color:
-                  isSelected
-                      ? AppColors.primary
-                      : AppColors.getSecondaryTextColor(context),
-              size: 24,
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: Colors.white, size: 20),
             ),
             const SizedBox(width: 16),
             Expanded(
               child: Text(
-                title,
+                message,
                 style: kAppTextStyle(
-                  fontSize: 16,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                  color:
-                      isSelected
-                          ? AppColors.primary
-                          : AppColors.getPrimaryTextColor(context),
+                  color: Colors.white,
+                  fontWeight: FontWeight.w500,
+                  fontSize: 14,
                 ),
               ),
             ),
-            if (isSelected)
-              const Icon(Icons.check, color: AppColors.primary, size: 20),
           ],
         ),
+        backgroundColor: backgroundColor,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        margin: const EdgeInsets.all(16),
+        duration: const Duration(seconds: 3),
+        elevation: 0,
       ),
     );
   }
@@ -516,22 +644,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (_error != null) {
       return Scaffold(
         backgroundColor: AppColors.getBackgroundColor(context),
-        body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                'profile.error_loading'.tr(),
-                style: kAppTextStyle(fontSize: 16, color: AppColors.error),
-              ),
-              const SizedBox(height: 8),
-              ElevatedButton(
-                onPressed: _loadProfile,
-                child: Text('common.retry'.tr()),
-              ),
-            ],
-          ),
-        ),
+        body: _buildErrorState(),
       );
     }
 
@@ -540,438 +653,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.getBackgroundColor(context),
-      appBar: AppBar(
-        backgroundColor: AppColors.primary,
-        elevation: 0,
-        automaticallyImplyLeading: false,
-        title: Text(
-          'nav.profile.profile'.tr(),
-          style: kAppTextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: Colors.black,
-          ),
-        ),
-        centerTitle: false,
-        actions: [
-          // Wishlist button with badge
-          Stack(
-            children: [
-              IconButton(
-                icon: SvgPicture.asset(
-                  'assets/images/icons/wishlist.svg',
-                  width: 24,
-                  height: 24,
-                  colorFilter: const ColorFilter.mode(
-                    Colors.black,
-                    BlendMode.srcIn,
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const WishlistScreen(),
-                    ),
-                  );
-                },
-              ),
-              if (_wishlistCount > 0)
-                Positioned(
-                  right: isRtl ? null : 6,
-                  left: isRtl ? 6 : null,
-                  top: 6,
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
-                      color: Colors.black,
-                      shape: BoxShape.circle,
-                    ),
-                    constraints: const BoxConstraints(
-                      minWidth: 18,
-                      minHeight: 18,
-                    ),
-                    child: Text(
-                      _wishlistCount.toString(),
-                      style: kAppTextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          // Compare button with badge
-          Stack(
-            children: [
-              if (_compareCount > 0)
-                Positioned(
-                  right: isRtl ? null : 6,
-                  left: isRtl ? 6 : null,
-                  top: 6,
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
-                      color: Colors.black,
-                      shape: BoxShape.circle,
-                    ),
-                    constraints: const BoxConstraints(
-                      minWidth: 18,
-                      minHeight: 18,
-                    ),
-                    child: Text(
-                      _compareCount.toString(),
-                      style: kAppTextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: Column(
-        children: [
-          // Profile header section
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: const BoxDecoration(
-              color: AppColors.primary,
-              borderRadius: BorderRadius.only(
-                bottomLeft: Radius.circular(16),
-                bottomRight: Radius.circular(16),
-              ),
-            ),
-            child:
-                isLoggedIn
-                    ? _buildLoggedInHeader(isRtl)
-                    : _buildLoggedOutHeader(),
-          ),
-          // Menu items
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: _loadProfile,
-              color: AppColors.primary,
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
+      body: CustomScrollView(
+        slivers: [
+          _buildModernAppBar(isLoggedIn, isRtl),
+          SliverToBoxAdapter(
+            child: FadeTransition(
+              opacity: _fadeAnimation,
+              child: SlideTransition(
+                position: _slideAnimation,
                 child: Column(
                   children: [
                     if (!isLoggedIn) ...[
-                      const SizedBox(height: 32),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Column(
-                          children: [
-                            Text(
-                              'profile.sign_in_to_access_all_features'.tr(),
-                              style: kAppTextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.getPrimaryTextColor(context),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'profile.get_access_to_your_orders_wishlist_and_more'
-                                  .tr(),
-                              textAlign: TextAlign.center,
-                              style: kAppTextStyle(
-                                fontSize: 14,
-                                color: AppColors.getSecondaryTextColor(context),
-                              ),
-                            ),
-                            const SizedBox(height: 24),
-                            SizedBox(
-                              width: double.infinity,
-                              height: 56,
-                              child: ElevatedButton(
-                                onPressed:
-                                    () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder:
-                                            (context) => const SignInScreen(),
-                                      ),
-                                    ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.primary,
-                                  foregroundColor: Colors.black,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                ),
-                                child: Text(
-                                  'common.sign_in'.tr(),
-                                  style: kAppTextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.black,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      const SizedBox(height: 18),
+                      _buildSignInPrompt(),
                     ],
                     if (isLoggedIn) ...[
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 12),
                       _buildMyOrdersSection(),
-                      const SizedBox(height: 24),
-                      _buildMenuItem(
-                        'profile.manage_address'.tr(),
-                        Icons.location_on_outlined,
-                        onTap: (context) {
-                          final userId = _extractUserId(_profileData);
-                          if (userId == null) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('لم يتم العثور على رقم المستخدم'),
-                              ),
-                            );
-                            return;
-                          }
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder:
-                                  (context) =>
-                                      ManageAddressScreen(usersId: userId),
-                            ),
-                          );
-                        },
-                      ),
+                      const SizedBox(height: 12),
+                      _buildAccountSection(isLoggedIn),
                     ],
-                    // _buildMenuItem(
-                    //   'orders.track_order'.tr(),
-                    //   Icons.local_shipping_outlined,
-                    //   onTap:
-                    //       (context) => Navigator.push(
-                    //         context,
-                    //         MaterialPageRoute(
-                    //           builder: (context) => const TrackingOrderScreen(),
-                    //         ),
-                    //       ),
-                    // ),
-                    const Divider(height: 32),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 16, bottom: 8),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'profile.support'.tr(),
-                          style: kAppTextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.getPrimaryTextColor(context),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    _buildMenuItem(
-                      'profile.about_us'.tr(),
-                      Icons.headset_mic_outlined,
-                      onTap:
-                          (context) => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder:
-                                  (context) => WebViewScreen(
-                                    url: AppConfig.aboutUs,
-                                    title: 'profile.about_us'.tr(),
-                                  ),
-                            ),
-                          ),
-                    ),
-                    _buildMenuItem(
-                      'profile.sizing_guide'.tr(),
-                      Icons.article_outlined,
-                      onTap:
-                          (context) => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder:
-                                  (context) => WebViewScreen(
-                                    url: AppConfig.sizingGuide,
-                                    title: 'profile.sizing_guide'.tr(),
-                                  ),
-                            ),
-                          ),
-                    ),
-                    _buildMenuItem(
-                      'profile.terms_and_conditions'.tr(),
-                      Icons.help_outline,
-                      onTap:
-                          (context) => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder:
-                                  (context) => WebViewScreen(
-                                    url: AppConfig.termsAndConditions,
-                                    title: 'profile.terms_and_conditions'.tr(),
-                                  ),
-                            ),
-                          ),
-                    ),
-                    const Divider(height: 32),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 16, bottom: 8),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'profile.settings'.tr(),
-                          style: kAppTextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.getPrimaryTextColor(context),
-                          ),
-                        ),
-                      ),
-                    ),
-                    // _buildMenuItem(
-                    //   _selectedCurrency?.title ?? 'profile.currencies'.tr(),
-                    //   Icons.currency_exchange,
-                    //   onTap: (context) => _showCurrencySelection(),
-                    // ),
-                    _buildMenuItem(
-                      _currentLanguageName(context),
-                      Icons.language,
-                      onTap: (context) => _showLanguageSelection(),
-                    ),
-
-                    Obx(() {
-                      final themeController = Get.find<ThemeController>();
-                      return _buildMenuItem(
-                        themeController.currentThemeName,
-                        Icons.brightness_6,
-                        onTap: (context) => _showThemeSelection(),
-                      );
-                    }),
-                    if (isLoggedIn)
-                      _buildMenuItem(
-                        'profile.settings'.tr(),
-                        Icons.settings,
-                        onTap:
-                            (context) => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const SettingsScreen(),
-                              ),
-                            ),
-                      ),
+                    const SizedBox(height: 12),
+                    _buildSupportSection(),
+                    const SizedBox(height: 12),
+                    _buildSettingsSection(isLoggedIn),
                     if (isLoggedIn) ...[
-                      const SizedBox(height: 32),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton(
-                            onPressed: () async {
-                              final shouldSignOut = await showDialog<bool>(
-                                context: context,
-                                builder:
-                                    (context) => AlertDialog(
-                                      backgroundColor:
-                                          AppColors.getBackgroundColor(context),
-                                      title: Text(
-                                        'profile.sign_out_confirmation_title'
-                                            .tr(),
-                                        style: kAppTextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      content: Text(
-                                        'profile.sign_out_confirmation_message'
-                                            .tr(),
-                                        style: kAppTextStyle(
-                                          fontSize: 14,
-                                          color:
-                                              AppColors.getSecondaryTextColor(
-                                                context,
-                                              ),
-                                        ),
-                                      ),
-                                      actions: [
-                                        TextButton(
-                                          onPressed:
-                                              () => Navigator.of(
-                                                context,
-                                              ).pop(false),
-                                          child: Text(
-                                            'common.cancel'.tr(),
-                                            style: kAppTextStyle(
-                                              fontSize: 14,
-                                              color:
-                                                  AppColors.getPrimaryTextColor(
-                                                    context,
-                                                  ),
-                                            ),
-                                          ),
-                                        ),
-                                        TextButton(
-                                          onPressed:
-                                              () => Navigator.of(
-                                                context,
-                                              ).pop(true),
-                                          child: Text(
-                                            'profile.sign_out'.tr(),
-                                            style: kAppTextStyle(
-                                              fontSize: 14,
-                                              color: AppColors.error,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                              );
-                              if (shouldSignOut == true) {
-                                final authService = AuthService();
-                                await authService.signOut();
-                              }
-                            },
-
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.getSurfaceColor(
-                                context,
-                              ),
-                              foregroundColor: AppColors.getPrimaryTextColor(
-                                context,
-                              ),
-                              elevation: 0,
-                              padding: const EdgeInsets.symmetric(vertical: 18),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                side: BorderSide(
-                                  color: AppColors.getSecondaryTextColor(
-                                    context,
-                                  ).withValues(alpha: 0.3),
-                                  width: 1,
-                                ),
-                              ),
-                            ),
-                            child: Text(
-                              'profile.sign_out'.tr(),
-                              style: kAppTextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.getPrimaryTextColor(context),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                      const SizedBox(height: 18),
+                      _buildSignOutButton(),
                     ],
                     SizedBox(
                       height: MediaQuery.of(context).padding.bottom + 32,
@@ -986,9 +694,172 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Widget _buildModernAppBar(bool isLoggedIn, bool isRtl) {
+    return SliverAppBar(
+      expandedHeight: 160,
+      floating: false,
+      pinned: true,
+      backgroundColor: AppColors.primary,
+      automaticallyImplyLeading: false,
+      flexibleSpace: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppColors.primary,
+              AppColors.primary.withValues(alpha: 0.8),
+            ],
+          ),
+        ),
+      ),
+      title: AnimatedBuilder(
+        animation: _headerSlideAnimation,
+        builder: (context, child) {
+          return Transform.translate(
+            offset: Offset(0, _headerSlideAnimation.value),
+            child: Text(
+              'nav.profile.profile'.tr(),
+              style: kAppTextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: AppColors.getPrimaryTextColor(context),
+              ),
+            ),
+          );
+        },
+      ),
+      actions: [
+        // Wishlist button with modern badge
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          child: Stack(
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.3),
+                  ),
+                ),
+                child: IconButton(
+                  icon: SvgPicture.asset(
+                    'assets/images/icons/wishlist.svg',
+                    width: 22,
+                    height: 22,
+                    colorFilter: const ColorFilter.mode(
+                      Colors.white,
+                      BlendMode.srcIn,
+                    ),
+                  ),
+                  onPressed: () {
+                    HapticFeedback.lightImpact();
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const WishlistScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              if (_wishlistCount > 0)
+                Positioned(
+                  right: isRtl ? null : 4,
+                  left: isRtl ? 4 : null,
+                  top: 4,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Colors.red, Colors.redAccent],
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.red.withValues(alpha: 0.3),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: 20,
+                      minHeight: 20,
+                    ),
+                    child: Text(
+                      _wishlistCount > 99 ? '99+' : _wishlistCount.toString(),
+                      style: kAppTextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+      ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(80),
+        child: AnimatedBuilder(
+          animation: _headerSlideAnimation,
+          builder: (context, child) {
+            return Transform.translate(
+              offset: Offset(0, _headerSlideAnimation.value * 0.5),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(20),
+                child:
+                    isLoggedIn
+                        ? _buildLoggedInHeader(isRtl)
+                        : _buildLoggedOutHeader(),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _buildLoggedInHeader(bool isRtl) {
     return Row(
       children: [
+        // // Profile avatar with modern design
+        // Container(
+        //   width: 60,
+        //   height: 60,
+        //   decoration: BoxDecoration(
+        //     shape: BoxShape.circle,
+        //     gradient: LinearGradient(
+        //       colors: [
+        //         Colors.white.withValues(alpha:0.3),
+        //         Colors.white.withValues(alpha:0.1),
+        //       ],
+        //     ),
+        //     border: Border.all(color: Colors.white.withValues(alpha:0.5), width: 2),
+        //   ),
+        //   child: ClipOval(
+        //     child:
+        //         _profileData?['avatar'] != null &&
+        //                 _profileData!['avatar'].isNotEmpty
+        //             ? AppNetworkImage(
+        //               _profileData!['avatar'],
+        //               fit: BoxFit.cover,
+        //
+        //             ),
+        //    ),
+        // ),
+        // const SizedBox(width: 16),
+
+        // User info
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -998,7 +869,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 style: kAppTextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
-                  color: Colors.black,
+                  color: Colors.white,
                 ),
               ),
               const SizedBox(height: 4),
@@ -1006,80 +877,59 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 _profileData?['email'] ?? '',
                 style: kAppTextStyle(
                   fontSize: 14,
-                  color: Colors.black.withValues(alpha: 0.8),
+                  color: Colors.white.withValues(alpha: 0.8),
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(width: 16),
 
-        GestureDetector(
-          onTap: () async {
-            final updatedData = await Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder:
-                    (context) => EditProfileScreen(profileData: _profileData!),
-              ),
-            );
-            if (updatedData != null && mounted) {
-              setState(() {
-                _profileData = updatedData;
-              });
-            }
-          },
-          child: Container(
-            padding: const EdgeInsets.all(5),
-            decoration: const BoxDecoration(
-              color: Colors.black,
-              borderRadius: BorderRadius.all(Radius.circular(6)),
-            ),
-            child: const Icon(Icons.edit, color: Colors.white, size: 18),
+        // Edit button
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.2),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
           ),
-          // Stack(
-          //   children: [
-          //     Container(
-          //       width: 56,
-          //       height: 56,
-          //       decoration: BoxDecoration(
-          //         shape: BoxShape.circle,
-          //         border: Border.all(color: Colors.white, width: 2),
-          //         color: Colors.white,
-          //       ),
-          //       child: ClipOval(
-          //         child:
-          //             _profileData?['avatar'] != null &&
-          //                     _profileData!['avatar'].isNotEmpty
-          //                 ? Image.network(
-          //                   _profileData!['avatar'],
-          //                   fit: BoxFit.cover,
-          //                   errorBuilder: (context, error, stackTrace) {
-          //                     return _buildDefaultAvatar();
-          //                   },
-          //                   loadingBuilder: (context, child, loadingProgress) {
-          //                     if (loadingProgress == null) return child;
-          //                     return _buildDefaultAvatar();
-          //                   },
-          //                 )
-          //                 : _buildDefaultAvatar(),
-          //       ),
-          //     ),
-          //     Positioned(
-          //       right: isRtl ? null : 0,
-          //       left: isRtl ? 0 : null,
-          //       bottom: 0,
-          //       child: Container(
-          //         padding: const EdgeInsets.all(4),
-          //         decoration: const BoxDecoration(
-          //           color: Colors.black,
-          //           shape: BoxShape.circle,
-          //         ),
-          //         child: const Icon(Icons.edit, color: Colors.white, size: 14),
-          //       ),
-          //     ),
-          //   ],
-          // ),
+          child: IconButton(
+            icon: const Icon(Icons.edit_rounded, color: Colors.white, size: 20),
+            // Replace your current navigation code with this:
+            onPressed: () async {
+              if (_profileData != null) {
+                final result = await Navigator.push<Map<String, dynamic>>(
+                  context,
+                  MaterialPageRoute(
+                    builder:
+                        (context) =>
+                            EditProfileScreen(profileData: _profileData!),
+                  ),
+                );
+
+                // Update profile data if changes were made
+                if (result != null && mounted) {
+                  setState(() {
+                    _profileData = result; // This updates the UI immediately
+                  });
+                }
+              }
+            },
+            // onPressed: () async {
+            //   HapticFeedback.lightImpact();
+            //   final updatedData = await Navigator.push(
+            //     context,
+            //     MaterialPageRoute(
+            //       builder:
+            //           (context) =>
+            //               EditProfileScreen(profileData: _profileData!),
+            //     ),
+            //   );
+            //   if (updatedData != null && mounted) {
+            //     setState(() {
+            //       _profileData = updatedData;
+            //     });
+            //   }
+            // },
+          ),
         ),
       ],
     );
@@ -1087,13 +937,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   // Widget _buildDefaultAvatar() {
   //   return Container(
-  //     width: 56,
-  //     height: 56,
-  //     decoration: const BoxDecoration(
-  //       color: Colors.grey,
+  //     decoration: BoxDecoration(
+  //       gradient: LinearGradient(
+  //         colors: [
+  //           AppColors.primary.withValues(alpha:0.3),
+  //           AppColors.primary.withValues(alpha:0.1),
+  //         ],
+  //       ),
   //       shape: BoxShape.circle,
   //     ),
-  //     child: const Icon(Icons.person, color: Colors.white, size: 28),
+  //     child: const Icon(Icons.person_rounded, color: Colors.white, size: 28),
   //   );
   // }
 
@@ -1101,14 +954,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Row(
       children: [
         Container(
-          width: 56,
-          height: 56,
+          width: 60,
+          height: 60,
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
+            color: Colors.white.withValues(alpha: 0.2),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
           ),
-          padding: const EdgeInsets.all(8),
-          child: SvgPicture.asset('assets/svg/iconLogo.svg'),
+          padding: const EdgeInsets.all(12),
+          child: SvgPicture.asset(
+            'assets/svg/iconLogo.svg',
+            colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+          ),
         ),
         const SizedBox(width: 16),
         Expanded(
@@ -1120,7 +977,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 style: kAppTextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
-                  color: Colors.black,
+                  color: AppColors.getPrimaryTextColor(context),
                 ),
               ),
               const SizedBox(height: 4),
@@ -1128,7 +985,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 'profile.sign_in_to_continue'.tr(),
                 style: kAppTextStyle(
                   fontSize: 14,
-                  color: Colors.black.withValues(alpha: 0.8),
+                  color: AppColors.getPrimaryTextColor(context),
                 ),
               ),
             ],
@@ -1138,106 +995,322 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Widget _buildSignInPrompt() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppColors.getCardBackgroundColor(context),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.getBorderColor(context).withValues(alpha: 0.1),
+            blurRadius: 15,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          // Container(
+          //   padding: const EdgeInsets.all(20),
+          //   decoration: BoxDecoration(
+          //     color: AppColors.primary.withValues(alpha:0.1),
+          //     shape: BoxShape.circle,
+          //   ),
+          //   child: Icon(
+          //     Icons.account_circle_rounded,
+          //     color: AppColors.primary,
+          //     size: 32,
+          //   ),
+          // ),
+          // const SizedBox(height: 24),
+          Text(
+            'profile.sign_in_to_access_all_features'.tr(),
+            style: kAppTextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: AppColors.getPrimaryTextColor(context),
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'profile.get_access_to_your_orders_wishlist_and_more'.tr(),
+            textAlign: TextAlign.center,
+            style: kAppTextStyle(
+              fontSize: 14,
+              color: AppColors.getSecondaryTextColor(context),
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 24),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const SignInScreen()),
+                );
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              icon: const Icon(Icons.login_rounded),
+              label: Text(
+                'common.sign_in'.tr(),
+                style: kAppTextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMyOrdersSection() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+    return _buildSection(
+      title: 'profile.my_orders'.tr(),
+      actionText: 'common.view_all'.tr(),
+      onActionTap:
+          () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (context) => const OrdersScreen()),
+          ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _buildOrderStatusCard(
+              'orders.ongoing'.tr(),
+              Icons.access_time_rounded,
+              () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder:
+                      (context) =>
+                          const OrdersScreen(initialFilter: 'processing'),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: _buildOrderStatusCard(
+              'orders.completed'.tr(),
+              Icons.check_circle_outline_rounded,
+              () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder:
+                      (context) =>
+                          const OrdersScreen(initialFilter: 'completed'),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAccountSection(bool isLoggedIn) {
+    if (!isLoggedIn) return const SizedBox.shrink();
+
+    return _buildSection(
+      title: 'Account',
+      child: Column(
+        children: [
+          _buildModernMenuItem(
+            'profile.manage_address'.tr(),
+            Icons.location_on_rounded,
+            onTap: (context) {
+              final userId = _extractUserId(_profileData);
+              if (userId == null) {
+                _showModernSnackBar(
+                  'لم يتم العثور على رقم المستخدم',
+                  AppColors.error,
+                  Icons.error_outline_rounded,
+                );
+                return;
+              }
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => ManageAddressScreen(usersId: userId),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSupportSection() {
+    return _buildSection(
+      title: 'profile.support'.tr(),
+      child: Column(
+        children: [
+          _buildModernMenuItem(
+            'profile.about_us'.tr(),
+            Icons.info_outline_rounded,
+            onTap:
+                (context) => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder:
+                        (context) => WebViewScreen(
+                          url: AppConfig.aboutUs,
+                          title: 'profile.about_us'.tr(),
+                        ),
+                  ),
+                ),
+          ),
+          _buildModernMenuItem(
+            'profile.sizing_guide'.tr(),
+            Icons.article_outlined,
+            onTap:
+                (context) => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder:
+                        (context) => WebViewScreen(
+                          url: AppConfig.sizingGuide,
+                          title: 'profile.sizing_guide'.tr(),
+                        ),
+                  ),
+                ),
+          ),
+          _buildModernMenuItem(
+            'profile.terms_and_conditions'.tr(),
+            Icons.description_outlined,
+            onTap:
+                (context) => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder:
+                        (context) => WebViewScreen(
+                          url: AppConfig.termsAndConditions,
+                          title: 'profile.terms_and_conditions'.tr(),
+                        ),
+                  ),
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSettingsSection(bool isLoggedIn) {
+    return _buildSection(
+      title: 'profile.settings'.tr(),
+      child: Column(
+        children: [
+          _buildModernMenuItem(
+            _currentLanguageName(context),
+            Icons.language_rounded,
+            onTap: (context) => _showLanguageSelection(),
+          ),
+          Obx(() {
+            final themeController = Get.find<ThemeController>();
+            return _buildModernMenuItem(
+              themeController.currentThemeName,
+              Icons.brightness_6_rounded,
+              onTap: (context) => _showThemeSelection(),
+            );
+          }),
+          // if (isLoggedIn)
+          //   _buildModernMenuItem(
+          //     'profile.security'.tr(),
+          //     Icons.settings_rounded,
+          //     onTap:
+          //         (context) => Navigator.push(
+          //           context,
+          //           MaterialPageRoute(
+          //             builder: (context) => const SettingsScreen(),
+          //           ),
+          //         ),
+          //   ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSection({
+    required String title,
+    String? actionText,
+    VoidCallback? onActionTap,
+    required Widget child,
+  }) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.getCardBackgroundColor(context),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.getBorderColor(context).withValues(alpha: 0.1),
+            blurRadius: 15,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // header
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'profile.my_orders'.tr(),
+                title,
                 style: kAppTextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
                   color: AppColors.getPrimaryTextColor(context),
                 ),
               ),
-              GestureDetector(
-                onTap:
-                    () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const OrdersScreen(),
+              if (actionText != null && onActionTap != null)
+                GestureDetector(
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    onActionTap();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      actionText,
+                      style: kAppTextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primary,
                       ),
                     ),
-                child: Text(
-                  'common.view_all'.tr(),
-                  style: kAppTextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.primary,
                   ),
                 ),
-              ),
             ],
           ),
-          const SizedBox(height: 16),
-          // cards
-          Row(
-            children: [
-              Expanded(
-                child: _buildOrderStatusCard(
-                  'orders.ongoing'.tr(),
-                  Icons.access_time,
-                  () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder:
-                          (context) =>
-                              const OrdersScreen(initialFilter: 'processing'),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _buildOrderStatusCard(
-                  'orders.completed'.tr(),
-                  Icons.check_circle_outline,
-                  () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder:
-                          (context) =>
-                              const OrdersScreen(initialFilter: 'completed'),
-                    ),
-                  ),
-                ),
-              ),
-              // const SizedBox(width: 12),
-              // Expanded(
-              //   child: _buildOrderStatusCard(
-              //     'common.reviews'.tr(),
-              //     Icons.star_outline,
-              //     () => Navigator.push(
-              //       context,
-              //       MaterialPageRoute(
-              //         builder: (context) => const ReviewsScreen(),
-              //       ),
-              //     ),
-              //   ),
-              // ),
-              // const SizedBox(width: 12),
-              // Expanded(
-              //   child: _buildOrderStatusCard(
-              //     'orders.returns'.tr(),
-              //     Icons.keyboard_return,
-              //     () => Navigator.push(
-              //       context,
-              //       MaterialPageRoute(
-              //         builder:
-              //             (context) =>
-              //                 const OrdersScreen(initialFilter: 'cancelled'),
-              //       ),
-              //     ),
-              //   ),
-              // ),
-            ],
-          ),
+          const SizedBox(height: 20),
+          child,
         ],
       ),
     );
@@ -1249,36 +1322,41 @@ class _ProfileScreenState extends State<ProfileScreen> {
     VoidCallback onTap,
   ) {
     return GestureDetector(
-      onTap: onTap,
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onTap();
+      },
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+        padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color:
-              Theme.of(context).brightness == Brightness.dark
-                  ? AppColors.darkCardBackground
-                  : const Color(0xFFFFF8E1),
-          borderRadius: BorderRadius.circular(12),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppColors.primary.withValues(alpha: 0.1),
+              AppColors.primary.withValues(alpha: 0.05),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.primary.withValues(alpha: 0.2)),
         ),
         child: Column(
           children: [
             Container(
-              width: 40,
-              height: 40,
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppColors.getSurfaceColor(context),
-                borderRadius: BorderRadius.circular(8),
+                color: AppColors.primary.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(icon, color: AppColors.primary, size: 24),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             Text(
               title,
               textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: kAppTextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
                 color: AppColors.getPrimaryTextColor(context),
               ),
             ),
@@ -1288,41 +1366,238 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildMenuItem(
+  Widget _buildModernMenuItem(
     String title,
     IconData icon, {
     Color? color,
     void Function(BuildContext)? onTap,
   }) {
-    return Builder(
-      builder:
-          (context) => InkWell(
-            onTap: onTap != null ? () => onTap(context) : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  Icon(icon, color: color ?? AppColors.primary, size: 24),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: kAppTextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: color ?? AppColors.getPrimaryTextColor(context),
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    Icons.chevron_right,
-                    color: AppColors.getSecondaryTextColor(context),
-                    size: 20,
-                  ),
-                ],
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap:
+              onTap != null
+                  ? () {
+                    HapticFeedback.lightImpact();
+                    onTap(context);
+                  }
+                  : null,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.getSurfaceColor(context).withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: AppColors.getBorderColor(context).withValues(alpha: 0.1),
               ),
             ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: (color ?? AppColors.primary).withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    icon,
+                    color: color ?? AppColors.primary,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: kAppTextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                      color: color ?? AppColors.getPrimaryTextColor(context),
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.getHintTextColor(context),
+                  size: 20,
+                ),
+              ],
+            ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSignOutButton() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: () async {
+            HapticFeedback.mediumImpact();
+            final shouldSignOut = await showDialog<bool>(
+              context: context,
+              builder:
+                  (context) => AlertDialog(
+                    backgroundColor: AppColors.getCardBackgroundColor(context),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    title: Text(
+                      'profile.sign_out_confirmation_title'.tr(),
+                      style: kAppTextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.getPrimaryTextColor(context),
+                      ),
+                    ),
+                    content: Text(
+                      'profile.sign_out_confirmation_message'.tr(),
+                      style: kAppTextStyle(
+                        fontSize: 14,
+                        color: AppColors.getSecondaryTextColor(context),
+                        height: 1.5,
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(false),
+                        child: Text(
+                          'common.cancel'.tr(),
+                          style: kAppTextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: AppColors.getSecondaryTextColor(context),
+                          ),
+                        ),
+                      ),
+                      ElevatedButton(
+                        onPressed: () => Navigator.of(context).pop(true),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.error,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                        child: Text(
+                          'profile.sign_out'.tr(),
+                          style: kAppTextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+            );
+
+            if (shouldSignOut == true) {
+              final authService = AuthService();
+              await authService.signOut();
+            }
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.transparent,
+            foregroundColor: AppColors.error,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            side: BorderSide(color: AppColors.error.withValues(alpha: 0.3)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+          icon: const Icon(Icons.logout_rounded),
+          label: Text(
+            'profile.sign_out'.tr(),
+            style: kAppTextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: AppColors.error,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(32),
+        decoration: BoxDecoration(
+          color: AppColors.getCardBackgroundColor(context),
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.getBorderColor(context).withValues(alpha: 0.1),
+              blurRadius: 15,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: AppColors.error.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.error_outline_rounded,
+                size: 48,
+                color: AppColors.error,
+              ),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              'profile.error_loading'.tr(),
+              style: kAppTextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: AppColors.getPrimaryTextColor(context),
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              style: kAppTextStyle(
+                fontSize: 14,
+                color: AppColors.getSecondaryTextColor(context),
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            ElevatedButton.icon(
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                _loadProfile();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text('common.retry'.tr()),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1338,17 +1613,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: Column(
                 children: [
                   const SizedBox(height: 32),
-                  _buildSignInSectionSkeleton(),
+                  _buildSkeletonSection(),
                   const SizedBox(height: 24),
-                  _buildOrdersSectionSkeleton(),
+                  _buildSkeletonSection(),
                   const SizedBox(height: 24),
-                  _buildMenuItemsSkeleton(itemCount: 2),
-                  const SizedBox(height: 32),
-                  _buildSectionHeaderSkeleton(),
-                  _buildMenuItemsSkeleton(itemCount: 3),
-                  const SizedBox(height: 32),
-                  _buildSectionHeaderSkeleton(),
-                  _buildMenuItemsSkeleton(itemCount: 2),
+                  _buildSkeletonSection(),
+                  const SizedBox(height: 24),
+                  _buildSkeletonSection(),
                   SizedBox(height: MediaQuery.of(context).padding.bottom + 32),
                 ],
               ),
@@ -1360,126 +1631,100 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _buildHeaderSkeleton() {
-    return Column(
-      children: [
-        Container(
-          height: kToolbarHeight,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: const BoxDecoration(color: AppColors.primary),
-          child: Row(
+    return Container(
+      height: 220,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppColors.primary, AppColors.primary.withValues(alpha: 0.8)],
+        ),
+      ),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
             children: [
-              Container(
-                width: 80,
-                height: 18,
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(9),
-                ),
+              Row(
+                children: [
+                  Container(
+                    width: 80,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.3),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ],
+              ),
+              const Spacer(),
+              Row(
+                children: [
+                  Container(
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.3),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 140,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.3),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          width: 180,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.3),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          decoration: const BoxDecoration(
-            color: AppColors.primary,
-            borderRadius: BorderRadius.only(
-              bottomLeft: Radius.circular(16),
-              bottomRight: Radius.circular(16),
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withValues(alpha: 0.3),
-                  border: Border.all(color: Colors.white, width: 2),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 140,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(9),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      width: 180,
-                      height: 14,
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSignInSectionSkeleton() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            height: 18,
-            decoration: BoxDecoration(
-              color: AppColors.getSkeletonColor(context),
-              borderRadius: BorderRadius.circular(9),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            width: 250,
-            height: 14,
-            decoration: BoxDecoration(
-              color: AppColors.getSkeletonColor(context),
-              borderRadius: BorderRadius.circular(7),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Container(
-            width: 200,
-            height: 14,
-            decoration: BoxDecoration(
-              color: AppColors.getSkeletonColor(context),
-              borderRadius: BorderRadius.circular(7),
-            ),
-          ),
-          const SizedBox(height: 24),
-          Container(
-            width: double.infinity,
-            height: 56,
-            decoration: BoxDecoration(
-              color: AppColors.getSkeletonColor(context),
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-        ],
       ),
     );
   }
 
-  Widget _buildOrdersSectionSkeleton() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+  Widget _buildSkeletonSection() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppColors.getCardBackgroundColor(context),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.getBorderColor(context).withValues(alpha: 0.1),
+            blurRadius: 15,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1487,7 +1732,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Container(
-                width: 100,
+                width: 120,
                 height: 18,
                 decoration: BoxDecoration(
                   color: AppColors.getSkeletonColor(context),
@@ -1504,110 +1749,50 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(child: _buildOrderStatusCardSkeleton()),
-              const SizedBox(width: 12),
-              Expanded(child: _buildOrderStatusCardSkeleton()),
-              const SizedBox(width: 12),
-              Expanded(child: _buildOrderStatusCardSkeleton()),
-              const SizedBox(width: 12),
-              Expanded(child: _buildOrderStatusCardSkeleton()),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOrderStatusCardSkeleton() {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
-      decoration: BoxDecoration(
-        color: AppColors.getSkeletonColor(context).withValues(alpha: 0.3),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: AppColors.getSkeletonColor(context),
-              borderRadius: BorderRadius.circular(8),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            width: 50,
-            height: 12,
-            decoration: BoxDecoration(
-              color: AppColors.getSkeletonColor(context),
-              borderRadius: BorderRadius.circular(6),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSectionHeaderSkeleton() {
-    return Padding(
-      padding: const EdgeInsets.only(left: 16, bottom: 8),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Container(
-          width: 100,
-          height: 16,
-          decoration: BoxDecoration(
-            color: AppColors.getSkeletonColor(context),
-            borderRadius: BorderRadius.circular(8),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMenuItemsSkeleton({int itemCount = 5}) {
-    return Column(
-      children: List.generate(itemCount, (index) => _buildMenuItemSkeleton()),
-    );
-  }
-
-  Widget _buildMenuItemSkeleton() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: [
-          Container(
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(
-              color: AppColors.getSkeletonColor(context),
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Container(
-              width: double.infinity,
-              height: 14,
+          const SizedBox(height: 20),
+          for (int i = 0; i < 3; i++) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: AppColors.getSkeletonColor(context),
-                borderRadius: BorderRadius.circular(7),
+                color: AppColors.getSkeletonColor(
+                  context,
+                ).withValues(alpha: 0.3),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppColors.getSkeletonColor(context),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Container(
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: AppColors.getSkeletonColor(context),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: AppColors.getSkeletonColor(context),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(width: 16),
-          Container(
-            width: 20,
-            height: 20,
-            decoration: BoxDecoration(
-              color: AppColors.getSkeletonColor(context),
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
+          ],
         ],
       ),
     );

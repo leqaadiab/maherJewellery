@@ -8,6 +8,8 @@ import 'package:martfury/src/view/screen/product_detail_screen.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 
+import '../../utils/app_network_image.dart';
+
 class ReviewsScreen extends StatefulWidget {
   const ReviewsScreen({super.key});
 
@@ -659,7 +661,7 @@ class _ReviewsScreenState extends State<ReviewsScreen> {
                   onTap: () => _navigateToProduct(product),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(12),
-                    child: Image.network(
+                    child: AppNetworkImage(
                       productImage,
                       width: 80,
                       height: 80,
@@ -855,7 +857,7 @@ class _ReviewsScreenState extends State<ReviewsScreen> {
                           borderRadius: BorderRadius.circular(8),
                           child: Stack(
                             children: [
-                              Image.network(
+                              AppNetworkImage(
                                 imageUrl,
                                 width: 80,
                                 height: 80,

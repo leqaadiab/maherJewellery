@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui'; // <-- عشان Locale
 
 import '../../core/app_config.dart';
 import 'image_sizes.dart';
@@ -48,7 +49,6 @@ List<String> _parseImages(dynamic raw) {
       if (dec is List) {
         list = dec;
       } else {
-        // نص عادي مش JSON: اعتبره اسم ملف واحد
         list = [s];
       }
     } catch (_) {
@@ -64,7 +64,6 @@ List<String> _parseImages(dynamic raw) {
       .toList();
 }
 
-/// يحاول يرجّع أول قيمة صالحة سواء كان الحقل List<String> أو String
 String _firstOf(dynamic v) {
   if (v == null) return '';
   if (v is List && v.isNotEmpty) return _str(v.first);
@@ -75,9 +74,15 @@ String _firstOf(dynamic v) {
 class Product {
   final int id;
   final String slug;
-  final String name;
+
+  // --- Localized fields ---
+  final String name; // غالبًا عربي من الـ API
+  final String? nameEn; // إنجليزي
+  final String? description; // عربي
+  final String? descriptionEn; // إنجليزي
+  // -------------------------
+
   final String? sku;
-  final String? description;
   final String? content;
   final int? quantity;
   final bool isOutOfStock;
@@ -102,8 +107,10 @@ class Product {
     required this.id,
     required this.slug,
     required this.name,
-    this.sku,
+    this.nameEn,
     this.description,
+    this.descriptionEn,
+    this.sku,
     this.content,
     this.quantity,
     required this.isOutOfStock,
@@ -126,7 +133,6 @@ class Product {
   });
 
   factory Product.fromJson(Map<String, dynamic> json) {
-    // صور
     final images = _parseImages(json['images']);
     final directImage = _str(json['image_url']);
     final imageUrl =
@@ -138,7 +144,6 @@ class Product {
                     : '${AppConfig.filesBaseUrl}$directImage')
                 : '');
 
-    // حالة المخزون: لو backend القديم مش موجود، استخدم available/quantity
     final available =
         json.containsKey('available')
             ? _asBool(json['available'])
@@ -150,7 +155,6 @@ class Product {
             ? _asBool(json['is_out_of_stock'])
             : !(available) || (quantity == 0);
 
-    // أسعار
     final price = _asDouble(json['price']);
     final original =
         json['original_price'] != null
@@ -159,7 +163,6 @@ class Product {
                 ? _asDouble(json['newPrice'])
                 : null);
 
-    // image_with_sizes (قد تكون Map بأسامي مختلفة حسب سيرفرك)
     ImageSizes? iws;
     final iwsRaw = json['image_with_sizes'];
     if (iwsRaw is Map<String, dynamic>) {
@@ -168,16 +171,21 @@ class Product {
 
     return Product(
       id: _asInt(json['id']),
-      slug: _str(json['slug']), // قد يكون فاضي في /getData — دا مقصود
+      slug: _str(json['slug']),
       name: _str(json['name']),
+      nameEn: _str(json['nameEn']).isEmpty ? null : _str(json['nameEn']),
+      description:
+          _str(json['description']).isEmpty ? null : _str(json['description']),
+      descriptionEn:
+          _str(json['descriptionEn']).isEmpty
+              ? null
+              : _str(json['descriptionEn']),
       sku:
           _str(json['sku']).isNotEmpty
               ? _str(json['sku'])
               : (_str(json['barcode']).isNotEmpty
                   ? _str(json['barcode'])
                   : null),
-      description:
-          _str(json['description']).isEmpty ? null : _str(json['description']),
       content: _str(json['content']).isEmpty ? null : _str(json['content']),
       quantity: quantity,
       isOutOfStock: isOut,
@@ -215,8 +223,10 @@ class Product {
       'id': id,
       'slug': slug,
       'name': name,
-      'sku': sku,
+      'nameEn': nameEn,
       'description': description,
+      'descriptionEn': descriptionEn,
+      'sku': sku,
       'content': content,
       'quantity': quantity,
       'is_out_of_stock': isOutOfStock,
@@ -239,10 +249,32 @@ class Product {
     };
   }
 
-  /// يرجّع صورة مصغّرة موثوقة بدون الاعتماد على شكل image_with_sizes
+  // ---------- Localization helpers ----------
+  String nameFor(Locale locale) {
+    final isAr = locale.languageCode.toLowerCase().startsWith('ar');
+    if (isAr) {
+      return name.isNotEmpty ? name : (nameEn ?? name);
+    } else {
+      return (nameEn != null && nameEn!.isNotEmpty) ? nameEn! : name;
+    }
+  }
+
+  String? descriptionFor(Locale locale) {
+    final isAr = locale.languageCode.toLowerCase().startsWith('ar');
+    if (isAr) {
+      return (description != null && description!.isNotEmpty)
+          ? description
+          : (descriptionEn ?? description);
+    } else {
+      return (descriptionEn != null && descriptionEn!.isNotEmpty)
+          ? descriptionEn
+          : description;
+    }
+  }
+  // ------------------------------------------
+
   String getThumbnailUrl() {
     if (imageWithSizes != null) {
-      // نحاول دعم الحالتين (List<String> أو String) بدون كسر
       final medium = _firstOf((imageWithSizes as dynamic).medium);
       final origin = _firstOf((imageWithSizes as dynamic).origin);
       final thumb = _firstOf((imageWithSizes as dynamic).thumb);

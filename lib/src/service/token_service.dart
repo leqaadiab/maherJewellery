@@ -1,4 +1,3 @@
-// lib/src/service/token_service.dart
 import 'package:shared_preferences/shared_preferences.dart';
 
 class TokenService {
@@ -23,10 +22,9 @@ class TokenService {
     await prefs.remove(_nameKey);
   }
 
-  // NEW: persist user id + full name
   static Future<void> saveLoginProfile({
     required int userId,
-    required String fullName,
+    String fullName = '',
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_uidKey, userId);

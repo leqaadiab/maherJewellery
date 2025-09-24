@@ -1,11 +1,13 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:easy_localization/easy_localization.dart';
 import 'package:martfury/src/service/order_service.dart';
 import 'package:martfury/src/service/profile_service.dart';
 import 'package:martfury/src/service/token_service.dart';
-import 'package:martfury/src/theme/app_fonts.dart';
 import 'package:martfury/src/theme/app_colors.dart';
+import 'package:martfury/src/theme/app_fonts.dart';
+
+import '../../utils/app_network_image.dart';
 
 class TrackingOrderScreen extends StatefulWidget {
   const TrackingOrderScreen({super.key});
@@ -1103,7 +1105,7 @@ class _TrackingOrderScreenState extends State<TrackingOrderScreen> {
                 product['product_image'] != null
                     ? ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: Image.network(
+                      child: AppNetworkImage(
                         product['product_image'],
                         fit: BoxFit.cover,
                         errorBuilder:

@@ -1,0 +1,20 @@
+{
+  "buildFiles": [
+    "C:\\Users\\Microtec-Dev\\fvm\\versions\\3.29.3\\packages\\flutter_tools\\gradle\\src\\main\\groovy\\CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "C:\\Users\\Microtec-Dev\\AppData\\Local\\Android\\sdk\\cmake\\3.22.1\\bin\\ninja.exe",
+      "-C",
+      "C:\\flutter_projects\\maherJewrelly\\maherJewellery\\android\\app\\.cxx\\Debug\\6p3h5z1m\\x86_64",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "C:\\Users\\Microtec-Dev\\AppData\\Local\\Android\\sdk\\cmake\\3.22.1\\bin\\ninja.exe",
+    "-C",
+    "C:\\flutter_projects\\maherJewrelly\\maherJewellery\\android\\app\\.cxx\\Debug\\6p3h5z1m\\x86_64",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {}
+}

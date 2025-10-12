@@ -109,7 +109,9 @@
   "home": {
     "error_loading": "حدث خطأ أثناء تحميل الصفحة الرئيسية",
     "featured_categories": "أقسام مميزة",
-    "featured_brands": "علامات تجارية مميزة"
+    "featured_brands": "علامات تجارية مميزة",
+    "all_categories": "كل الفئات"
+
   },
   "nav": {
     "home": "الرئيسية",
@@ -696,6 +698,10 @@
   "try_adjusting_your_filters" : "حاول تعديل عوامل التصفية",
   "something_went_wrong_while_loading_products" : "حدث خطأ ما أثناء تحميل المنتجات",
   "colors" : "الألوان",
-  "stones" : "الأحجار"
+  "stones" : "الأحجار",
+  "no_review_yet" : "لا توجد تقييمات بعد",
+  "geidea_subtitle": "دفع آمن مع جيديا - قبول بطاقات فيزا، ماستركارد، ومادا",
+  "geidea_title" : "ادفع الان (جيديا)"
+
 
 }

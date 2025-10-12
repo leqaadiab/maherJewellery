@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_widget_from_html/flutter_widget_from_html.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:martfury/src/model/product.dart';
 import 'package:martfury/src/model/review.dart';
 import 'package:martfury/src/service/cart_service.dart';
 import 'package:martfury/src/service/compare_service.dart';
@@ -36,30 +37,38 @@ class ProductDetailScreen extends StatefulWidget {
 }
 
 class _ProductDetailScreenState extends State<ProductDetailScreen> {
+  // Core state
   bool _isAddingToCart = false;
   final WishlistService _wishlistService = WishlistService();
   bool _isWishlisted = false;
   bool _isAddingToWishlist = false;
   bool _isRemovingFromWishlist = false;
 
+  // Quantity management
   int _quantity = 1;
   final TextEditingController _quantityController = TextEditingController();
   final FocusNode _quantityFocusNode = FocusNode();
   bool _isEditingQuantity = false;
 
+  // Image gallery
   int _selectedImageIndex = 0;
   final PageController _pageController = PageController();
 
+  // Review state
   int _selectedRating = 0;
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _reviewsKey = GlobalKey();
   bool _isScrolled = false;
 
-  bool _isLoading = true;
-  final bool _isBuyingNow = false;
+  // Loading states - Separated for progressive loading
+  bool _isLoadingProduct = true;
+  bool _isLoadingReviews = false;
+  bool _isLoadingRelatedProducts = false;
   bool _isSubmittingReview = false;
   bool _isLoggedIn = false;
 
+  // Data
+  Product? _product;
   Map<String, dynamic> _productDetail = {};
   List<dynamic> _attributeSets = [];
   final Map<String, Map<String, dynamic>> _selectedAttributes = {};
@@ -70,6 +79,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   int _cartCount = 0;
   List<int> _unavailableAttributeIds = [];
 
+  // Subscriptions
   StreamSubscription<String>? _currencyChangeSubscription;
   StreamSubscription<String>? _languageChangeSubscription;
   StreamSubscription<Set<int>>? _wishlistSub;
@@ -79,7 +89,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   List<Review> _reviews = [];
   bool _hasReviewed = false;
-  bool _isLoadingReviews = true;
   String? _reviewError;
   final CartService _cartService = CartService();
   final CompareService _compareService = CompareService();
@@ -87,6 +96,13 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   final ImagePicker _imagePicker = ImagePicker();
 
   int? _productId;
+
+  // Cache for computed values
+  double? _cachedReviewsAvg;
+  int? _cachedReviewsCount;
+
+  final TextEditingController _reviewCommentController =
+      TextEditingController();
 
   // =================== Lifecycle ===================
   @override
@@ -98,30 +114,57 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     _quantityController.text = _quantity.toString();
     _quantityFocusNode.addListener(_onQuantityFocusChanged);
 
-    () async {
-      await WishlistService.checkAndClearWishlistOnApiChange();
-      await WishlistService.bootstrap();
+    // Initialize wishlist asynchronously
+    _initializeWishlist();
 
-      if (mounted && _productId != null) {
-        setState(() {
-          _isWishlisted = WishlistService.isWishlisted(_productId!);
-        });
-      }
+    // Load data progressively
+    _loadDataProgressive();
 
-      _wishlistSub = WishlistService.changes.listen((ids) {
-        if (!mounted || _productId == null) return;
-        final now = ids.contains(_productId);
-        if (now != _isWishlisted) {
-          setState(() => _isWishlisted = now);
-        }
-      });
-    }();
-
-    _loadProductDetail();
-    _loadCartCount();
+    // Check login and cart count in parallel
     _checkLoginStatus();
+    _loadCartCount();
+
+    // Setup listeners
     _setupCurrencyChangeListener();
     _setupLanguageChangeListener();
+  }
+
+  void _initializeWishlist() async {
+    await WishlistService.checkAndClearWishlistOnApiChange();
+    await WishlistService.bootstrap();
+
+    // Check initial wishlist status for the product ID
+    final initialProductId = _productId ?? _extractProductIdFromWidget();
+    if (mounted && initialProductId != null) {
+      setState(() {
+        _isWishlisted = WishlistService.isWishlisted(initialProductId);
+      });
+    }
+
+    // Listen for wishlist changes
+    _wishlistSub = WishlistService.changes.listen((ids) {
+      if (!mounted) return;
+
+      // Use current product ID which might have been updated after loading
+      final currentId = _productId ?? _currentProductId();
+      if (currentId == null) return;
+
+      final now = ids.contains(currentId);
+      if (now != _isWishlisted) {
+        setState(() => _isWishlisted = now);
+      }
+    });
+  }
+
+  void _loadDataProgressive() async {
+    // Load product details first
+    await _loadProductDetail();
+
+    // Then load reviews and related products in parallel
+    if (mounted && _error.isEmpty) {
+      _loadReviewsAsync();
+      _loadRelatedProductsAsync();
+    }
   }
 
   @override
@@ -130,6 +173,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     _scrollController.dispose();
     _quantityController.dispose();
     _quantityFocusNode.dispose();
+    _reviewCommentController.dispose();
     _currencyChangeSubscription?.cancel();
     _languageChangeSubscription?.cancel();
     _wishlistSub?.cancel();
@@ -144,8 +188,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   String _locField({
     required BuildContext ctx,
     required Map<String, dynamic> data,
-    required String
-    base, // e.g. 'name', 'description', 'content', 'short_description'
+    required String base,
   }) {
     final isAr = _isArabicLocale(ctx);
 
@@ -166,16 +209,25 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     return chosen ?? '';
   }
 
-  String _productTitle(BuildContext ctx) =>
-      _locField(ctx: ctx, data: _productDetail, base: 'name');
+  String _productTitle(BuildContext ctx) {
+    if (_product != null) {
+      return _product!.nameFor(ctx.locale);
+    }
+    return _locField(ctx: ctx, data: _productDetail, base: 'name');
+  }
 
-  String _shortDescription(BuildContext ctx) => _locField(
-    ctx: ctx,
-    data: _productDetail,
-    base: 'short_description',
-  ).ifEmpty(
-    () => _locField(ctx: ctx, data: _productDetail, base: 'description'),
-  );
+  String _shortDescription(BuildContext ctx) {
+    if (_product != null) {
+      return _product!.descriptionFor(ctx.locale) ?? '';
+    }
+    return _locField(
+      ctx: ctx,
+      data: _productDetail,
+      base: 'short_description',
+    ).ifEmpty(
+      () => _locField(ctx: ctx, data: _productDetail, base: 'description'),
+    );
+  }
 
   String _longDescription(BuildContext ctx) =>
       _locField(ctx: ctx, data: _productDetail, base: 'content').ifEmpty(
@@ -185,7 +237,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   String _relatedProductTitle(BuildContext ctx, Map<String, dynamic> m) =>
       _locField(ctx: ctx, data: m, base: 'name');
 
-  // Small String helpers
   String _websiteDate(String iso) {
     if (iso.isEmpty) return '';
     try {
@@ -198,33 +249,68 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     }
   }
 
-  int? _extractProductIdFromWidget() {
-    final p = widget.product;
+  @override
+  void didUpdateWidget(ProductDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    // Check if the product has changed
+    final oldProductId = _extractProductIdFromWidget(oldWidget.product);
+    final newProductId = _extractProductIdFromWidget(widget.product);
+
+    if (oldProductId != newProductId) {
+      // Product has changed, update everything
+      _productId = newProductId;
+
+      // Update wishlist status for new product
+      if (_productId != null) {
+        setState(() {
+          _isWishlisted = WishlistService.isWishlisted(_productId!);
+        });
+      }
+
+      // Reload product data
+      _loadDataProgressive();
+    }
+  }
+
+  int? _extractProductIdFromWidget([dynamic product]) {
+    final p = product ?? widget.product;
     if (p is Map<String, dynamic>) {
-      final v = p['id'] ?? p['productsId'] ?? p['productId'] ?? p['slug'];
-      if (v == null) return null;
-      if (v is int) return v;
-      return int.tryParse(v.toString());
+      // Try multiple possible ID fields
+      final v = p['id'] ?? p['productsId'] ?? p['productId'];
+      if (v != null) {
+        if (v is int) return v;
+        final parsed = int.tryParse(v.toString());
+        if (parsed != null) return parsed;
+      }
+
+      // Try parsing from slug as last resort
+      final slug = p['slug']?.toString();
+      if (slug != null) {
+        final parsed = int.tryParse(slug);
+        if (parsed != null) return parsed;
+      }
     }
     return null;
   }
 
   int? _currentProductId() {
+    // First priority: explicitly set product ID
+    if (_productId != null) return _productId;
+
+    // Second priority: from loaded product model
+    if (_product != null) return _product!.id;
+
+    // Third priority: from product detail data
     final v1 = _productDetail['id'];
     if (v1 is int) return v1;
-    if (v1 != null) return int.tryParse(v1.toString());
+    if (v1 != null) {
+      final parsed = int.tryParse(v1.toString());
+      if (parsed != null) return parsed;
+    }
 
-    final map =
-        (widget.product is Map<String, dynamic>)
-            ? widget.product as Map<String, dynamic>
-            : const {};
-    final dynamic v2 = map['id'] ?? map['productsId'] ?? map['productId'];
-    if (v2 is int) return v2;
-    if (v2 != null) return int.tryParse(v2.toString());
-
-    final String? slug = map['slug']?.toString();
-    if (slug != null) return int.tryParse(slug);
-    return null;
+    // Last resort: from widget
+    return _extractProductIdFromWidget();
   }
 
   // =================== Notifiers & Listeners ===================
@@ -250,10 +336,12 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     }
   }
 
-  // =================== Networking ===================
+  // =================== Optimized Network Loading ===================
 
   Future<void> _loadProductDetail() async {
-    setState(() => _isLoading = true);
+    if (!mounted) return;
+
+    setState(() => _isLoadingProduct = true);
 
     try {
       final String? productSlug =
@@ -277,100 +365,43 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       }
 
       final mappedData = Map<String, dynamic>.from(productDetail['data'] ?? {});
+
+      // Parse product using model
+      _product = Product.fromJson(mappedData);
+
       final imgWithSizes = mappedData['image_with_sizes'];
       final List<String> images =
           (imgWithSizes is Map && imgWithSizes['origin'] is List)
               ? List<String>.from(imgWithSizes['origin'] as List)
               : <String>[];
 
-      int? idFromDetail;
-      final v = mappedData['id'];
-      if (v is int) {
-        idFromDetail = v;
-      } else if (v != null) {
-        idFromDetail = int.tryParse(v.toString());
-      }
-      _productId = _productId ?? idFromDetail ?? _currentProductId();
-
-      // compute reviews avg & count (tolerant)
-      double reviewsAvg = 0.0;
-      int reviewsCount = 0;
-      if (_productId != null) {
-        try {
-          final reviewsData = await _productService
-              .getProductReviewsByProductId(_productId!);
-          final reviewsList = reviewsData['reviews'] as List<dynamic>? ?? [];
-          reviewsCount = reviewsList.length;
-          if (reviewsList.isNotEmpty) {
-            final total = reviewsList.fold<double>(0, (sum, r) {
-              if (r is Map<String, dynamic>) {
-                final rating = r['rating'] ?? r['star'] ?? 0;
-                return sum +
-                    (rating is int
-                        ? rating.toDouble()
-                        : (rating as num).toDouble());
-              }
-              return sum;
-            });
-            reviewsAvg = total / reviewsCount;
-          }
-        } catch (e) {
-          debugPrint('Reviews load failed (ignored): $e');
-        }
-      }
-
-      final updatedProductDetail = {
-        ...mappedData,
-        'reviews_avg': reviewsAvg,
-        'reviews_count': reviewsCount,
-      };
-
-      // Get Top Rated by first category if exists
-      int topRatedParam = 0;
-      final cats =
-          (updatedProductDetail['categories'] ??
-              updatedProductDetail['categores']);
-      if (cats is List && cats.isNotEmpty) {
-        final first = cats.first;
-        final dynamic cid = (first is Map) ? first['id'] : null;
-        if (cid is int) {
-          topRatedParam = cid;
-        } else if (cid is String) {
-          topRatedParam = int.tryParse(cid) ?? 0;
-        }
-      }
-      final topRated = await _productService.getTopRatedProducts(
-        idOrCategory: topRatedParam,
-      );
+      _productId = _product?.id ?? _extractProductIdFromWidget();
 
       if (!mounted) return;
+
       setState(() {
-        _productDetail = updatedProductDetail;
+        _productDetail = mappedData;
         _attributeSets = List.from(productDetail['attribute_sets'] ?? const []);
         _productImages = images;
-        _relatedProducts = topRated;
-        _isLoading = false;
+        _isLoadingProduct = false;
 
         if (_productId != null) {
           _isWishlisted = WishlistService.isWishlisted(_productId!);
         }
       });
-
-      await _loadReviews();
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = e.toString();
-        _isLoading = false;
+        _isLoadingProduct = false;
       });
     }
   }
 
-  Future<void> _loadReviews() async {
-    setState(() {
-      _isLoadingReviews = true;
-      _reviewError = null;
-    });
+  Future<void> _loadReviewsAsync() async {
+    if (!mounted) return;
+
+    setState(() => _isLoadingReviews = true);
 
     try {
       int? pid = _currentProductId();
@@ -379,11 +410,27 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         return;
       }
 
-      await _loadCartCount();
-
       final resp = await _productService.getProductReviewsByProductId(pid);
       final List reviewList =
           (resp['reviews'] is List) ? resp['reviews'] : const [];
+
+      // Calculate and cache reviews data
+      _cachedReviewsCount = reviewList.length;
+      if (reviewList.isNotEmpty) {
+        final total = reviewList.fold<double>(0, (sum, r) {
+          if (r is Map<String, dynamic>) {
+            final rating = r['rating'] ?? r['star'] ?? 0;
+            return sum +
+                (rating is int
+                    ? rating.toDouble()
+                    : (rating as num).toDouble());
+          }
+          return sum;
+        });
+        _cachedReviewsAvg = total / _cachedReviewsCount!;
+      } else {
+        _cachedReviewsAvg = 0.0;
+      }
 
       if (mounted) {
         setState(() {
@@ -394,6 +441,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   .toList();
           _hasReviewed = resp['has_reviewed'] == true;
           _isLoadingReviews = false;
+
+          // Update product detail with review data
+          _productDetail['reviews_avg'] = _cachedReviewsAvg;
+          _productDetail['reviews_count'] = _cachedReviewsCount;
         });
       }
     } catch (e) {
@@ -401,6 +452,45 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         setState(() {
           _reviewError = e.toString();
           _isLoadingReviews = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadRelatedProductsAsync() async {
+    if (!mounted) return;
+
+    setState(() => _isLoadingRelatedProducts = true);
+
+    try {
+      // Get category for related products
+      int topRatedParam = 0;
+      final cats =
+          (_productDetail['categories'] ?? _productDetail['categores']);
+      if (cats is List && cats.isNotEmpty) {
+        final first = cats.first;
+        final dynamic cid = (first is Map) ? first['id'] : null;
+        if (cid is int) {
+          topRatedParam = cid;
+        } else if (cid is String) {
+          topRatedParam = int.tryParse(cid) ?? 0;
+        }
+      }
+
+      final topRated = await _productService.getTopRatedProducts(
+        idOrCategory: topRatedParam,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _relatedProducts = topRated;
+        _isLoadingRelatedProducts = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoadingRelatedProducts = false;
         });
       }
     }
@@ -533,6 +623,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               _isWishlisted
                   ? 'product.failed_to_remove_from_wishlist'.tr()
                   : 'product.failed_to_add_to_wishlist'.tr(),
+              style: kAppTextStyle(),
             ),
             backgroundColor: AppColors.error,
           ),
@@ -548,7 +639,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     }
   }
 
-  // =================== Quantity ===================
+  // =================== Quantity Management ===================
 
   void _onQuantityFocusChanged() {
     setState(() => _isEditingQuantity = _quantityFocusNode.hasFocus);
@@ -556,7 +647,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   void _updateQuantity(int newQuantity) {
-    final int maxQuantity = _productDetail['quantity'] as int? ?? 0;
+    final int maxQuantity =
+        _product?.quantity ?? _productDetail['quantity'] as int? ?? 0;
     if (maxQuantity == 0) return;
     newQuantity = newQuantity.clamp(1, maxQuantity);
     setState(() {
@@ -593,7 +685,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   }
 
   void _validateAndUpdateQuantity() {
-    final int maxQuantity = _productDetail['quantity'] as int? ?? 0;
+    final int maxQuantity =
+        _product?.quantity ?? _productDetail['quantity'] as int? ?? 0;
     if (maxQuantity == 0) return;
 
     int validQuantity = _quantity;
@@ -787,7 +880,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   bool _isAttributeUnavailable(int attributeId) =>
       _unavailableAttributeIds.contains(attributeId);
 
-  // =================== Review ===================
+  // =================== Review Submission ===================
 
   Future<void> _pickImages() async {
     try {
@@ -901,7 +994,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
           _hasReviewed = true;
         });
       } else {
-        await _loadReviews();
+        await _loadReviewsAsync();
       }
 
       if (mounted) {
@@ -934,10 +1027,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     }
   }
 
-  final TextEditingController _reviewCommentController =
-      TextEditingController();
-
-  // =================== UI Builders (Optimized) ===================
+  // =================== UI Helpers ===================
 
   void _scrollToReviews() {
     if (_reviewsKey.currentContext != null) {
@@ -949,19 +1039,23 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     }
   }
 
+  // =================== Build Method ===================
+
   @override
   Widget build(BuildContext context) {
-    // Pre-calc common values to avoid recomputing & translate strings once
+    // Pre-calculate common values
     final title = _productTitle(context);
     final shortDesc = _shortDescription(context);
     final longDesc = _longDescription(context);
-    final brand = _productDetail['brand'] as Map<String, dynamic>?;
+    final brand =
+        _product?.store?.toJson() ??
+        _productDetail['brand'] as Map<String, dynamic>?;
     final categories =
         (_productDetail['categories'] ?? _productDetail['categores'])
             as List? ??
         const [];
 
-    // Image sizing hints for cacheWidth/height
+    // Image sizing hints
     final mq = MediaQuery.of(context);
     final screenW = mq.size.width;
     final dpr = mq.devicePixelRatio.clamp(1.0, 3.0);
@@ -1035,7 +1129,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
         ],
       ),
       body:
-          _isLoading
+          _isLoadingProduct
               ? _buildLoadingState()
               : _error.isNotEmpty
               ? _ErrorState(
@@ -1050,7 +1144,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // ===== Images (RepaintBoundary) =====
+                        // ===== Product Images =====
                         RepaintBoundary(
                           child: AspectRatio(
                             aspectRatio: 1,
@@ -1079,7 +1173,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                       return AppNetworkImage(
                                         url,
                                         fit: BoxFit.contain,
-
                                         cacheWidth: cacheW,
                                         errorBuilder:
                                             (_, __, ___) => Center(
@@ -1150,11 +1243,13 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                               _BrandAndRatingRow(
                                 brand: brand,
                                 reviewsAvg:
-                                    (_productDetail['reviews_avg'] as num?)
-                                        ?.toDouble() ??
+                                    _cachedReviewsAvg ??
+                                    _product?.reviewsAvg ??
                                     0,
                                 reviewsCount:
-                                    _productDetail['reviews_count'] ?? 0,
+                                    _cachedReviewsCount ??
+                                    _product?.reviewsCount ??
+                                    0,
                                 onTapRating: _scrollToReviews,
                                 goToBrand: (id, name) {
                                   Navigator.pushReplacement(
@@ -1199,7 +1294,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                               // ===== Categories + SKU =====
                               _CategoriesAndSku(
                                 categories: categories,
-                                sku: _productDetail['sku'] ?? '',
+                                sku:
+                                    _product?.sku ??
+                                    _productDetail['sku'] ??
+                                    '',
                               ),
 
                               const SizedBox(height: 10),
@@ -1218,36 +1316,16 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                 salePercent:
                                     _productDetail['sale_percent'] as int?,
                                 isOutOfStock:
+                                    _product?.isOutOfStock ??
                                     _productDetail['is_out_of_stock'] == true,
                                 stockStatusLabel:
-                                    _productDetail['stock_status_label'] ?? '',
+                                    _product?.stockStatusLabel ??
+                                    _productDetail['stock_status_label'] ??
+                                    '',
                               ),
 
                               const SizedBox(height: 8),
 
-                              // ===== Short Description (RepaintBoundary) =====
-                              // if (shortDesc.isNotEmpty) ...[
-                              //   RepaintBoundary(
-                              //     child: HtmlWidget(
-                              //       shortDesc,
-                              //       textStyle: kAppTextStyle(
-                              //         color: AppColors.getSecondaryTextColor(
-                              //           context,
-                              //         ),
-                              //       ),
-                              //       customStylesBuilder: (element) {
-                              //         if (element.localName == 'img') {
-                              //           return {
-                              //             'max-width': '100%',
-                              //             'height': 'auto',
-                              //             'display': 'block',
-                              //           };
-                              //         }
-                              //         return null;
-                              //       },
-                              //     ),
-                              //   ),
-                              //   const SizedBox(height: 10),
                               Divider(
                                 color: AppColors.getBorderColor(context),
                                 thickness: 1,
@@ -1281,7 +1359,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                 },
                                 onIncrease: () {
                                   final int maxQuantity =
-                                      _productDetail['quantity'] as int? ?? 0;
+                                      _product?.quantity ??
+                                      _productDetail['quantity'] as int? ??
+                                      0;
                                   if (maxQuantity != 0 &&
                                       _quantity < maxQuantity) {
                                     _updateQuantity(_quantity + 1);
@@ -1299,9 +1379,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                 },
                                 onAddToCart:
                                     (_isAddingToCart ||
-                                            _isBuyingNow ||
-                                            _productDetail['is_out_of_stock'] ==
-                                                true)
+                                            (_product?.isOutOfStock ??
+                                                _productDetail['is_out_of_stock'] ==
+                                                    true))
                                         ? null
                                         : _addToCart,
                                 isAddingToCart: _isAddingToCart,
@@ -1315,9 +1395,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                               const SizedBox(height: 10),
 
                               // ===== Store Info =====
-                              if (_productDetail['store'] != null &&
-                                  _productDetail['store']['name'] != null) ...[
-                                _StoreInfo(store: _productDetail['store']),
+                              if (_product?.store != null ||
+                                  (_productDetail['store'] != null &&
+                                      _productDetail['store']['name'] !=
+                                          null)) ...[
+                                _StoreInfo(
+                                  store:
+                                      _product?.store?.toJson() ??
+                                      _productDetail['store'],
+                                ),
                                 const SizedBox(height: 16),
                                 Divider(
                                   color: AppColors.getBorderColor(context),
@@ -1326,7 +1412,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                 const SizedBox(height: 16),
                               ],
 
-                              // ===== Long Description (RepaintBoundary) =====
+                              // ===== Long Description =====
                               Text(
                                 'product.description'.tr(),
                                 style: kAppTextStyle(
@@ -1357,17 +1443,21 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                 color: AppColors.getBorderColor(context),
                                 thickness: 1,
                               ),
-                              // ===== Reviews =====
+
+                              // ===== Reviews Section =====
                               _ReviewsBlock(
                                 reviewsKey: _reviewsKey,
                                 reviews: _reviews,
                                 isLoading: _isLoadingReviews,
                                 error: _reviewError,
                                 avg:
-                                    (_productDetail['reviews_avg'] as num?)
-                                        ?.toDouble() ??
+                                    _cachedReviewsAvg ??
+                                    _product?.reviewsAvg ??
                                     0.0,
-                                count: _productDetail['reviews_count'] ?? 0,
+                                count:
+                                    _cachedReviewsCount ??
+                                    _product?.reviewsCount ??
+                                    0,
                                 isLoggedIn: _isLoggedIn,
                                 hasReviewed: _hasReviewed,
                                 selectedRating: _selectedRating,
@@ -1396,7 +1486,14 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                 ),
                               ),
                               const SizedBox(height: 16),
-                              if (_relatedProducts.isEmpty)
+
+                              if (_isLoadingRelatedProducts)
+                                const Center(
+                                  child: CircularProgressIndicator(
+                                    color: AppColors.primary,
+                                  ),
+                                )
+                              else if (_relatedProducts.isEmpty)
                                 Center(
                                   child: Text(
                                     'product.no_related_products'.tr(),
@@ -1544,44 +1641,53 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
               ),
       bottomNavigationBar: _BottomAddToCartBar(
         isAdding: _isAddingToCart,
-        isBuying: _isBuyingNow,
-        isOutOfStock: _productDetail['is_out_of_stock'] == true,
+        isBuying: false,
+        isOutOfStock:
+            _product?.isOutOfStock ?? _productDetail['is_out_of_stock'] == true,
         onAdd:
             (_isAddingToCart ||
-                    _isBuyingNow ||
-                    _productDetail['is_out_of_stock'] == true)
+                    (_product?.isOutOfStock ??
+                        _productDetail['is_out_of_stock'] == true))
                 ? null
                 : _addToCart,
       ),
     );
   }
 
-  // ===== Formatting helpers for prices =====
+  // ===== Formatting helpers =====
 
   String _getFormattedPrice() {
+    if (_product != null) {
+      return _product!.priceFormatted;
+    }
     final s = _productDetail['price_formatted']?.toString();
     if (s != null && s.isNotEmpty) return s;
     final p = (_productDetail['price'] as num?)?.toDouble();
-    return p != null ? '\$${p.toStringAsFixed(2)}' : '';
+    return p != null ? '\${p.toStringAsFixed(2)}' : '';
   }
 
   String _getFormattedOriginalPrice() {
+    if (_product != null) {
+      return _product!.originalPriceFormatted;
+    }
     final s = _productDetail['original_price_formatted']?.toString();
     if (s != null && s.isNotEmpty) return s;
     final p = (_productDetail['original_price'] as num?)?.toDouble();
-    return p != null ? '\$${p.toStringAsFixed(2)}' : '';
+    return p != null ? '\${p.toStringAsFixed(2)}' : '';
   }
 
   bool _hasDiscount() {
-    final currentPrice = (_productDetail['price'] as num?)?.toDouble();
+    final currentPrice =
+        _product?.price ?? (_productDetail['price'] as num?)?.toDouble();
     final originalPrice =
+        _product?.originalPrice ??
         (_productDetail['original_price'] as num?)?.toDouble();
     if (currentPrice == null || originalPrice == null) return false;
     return (originalPrice - currentPrice).abs() > 0.01 &&
         originalPrice > currentPrice;
   }
 
-  // ===== Loading State (skeleton) =====
+  // ===== Loading State =====
 
   Widget _buildLoadingState() => const Stack(
     children: [
@@ -1601,7 +1707,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   );
 }
 
-// =================== Small stateless widgets (cheap to rebuild) ===================
+// =================== UI Component Widgets (Optimized) ===================
 
 class _ErrorState extends StatelessWidget {
   final String message;
@@ -1841,7 +1947,6 @@ class _CategoriesAndSku extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // Categories
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1909,7 +2014,6 @@ class _CategoriesAndSku extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 8),
-        // SKU
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1957,13 +2061,11 @@ class _PriceAndStock extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // Price row
         Directionality(
           textDirection: Directionality.of(context),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // Main Price with Riyal Symbol
               Row(
                 children: [
                   Text(
@@ -1986,8 +2088,6 @@ class _PriceAndStock extends StatelessWidget {
                   ),
                 ],
               ),
-
-              // Original Price with strikethrough (if discount exists)
               if (hasDiscount) ...[
                 const SizedBox(width: 12),
                 Row(
@@ -2013,8 +2113,6 @@ class _PriceAndStock extends StatelessWidget {
                   ],
                 ),
               ],
-
-              // Sale percentage badge
               if (salePercent != null && salePercent! > 0) ...[
                 const SizedBox(width: 12),
                 Container(
@@ -2042,7 +2140,6 @@ class _PriceAndStock extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        // Stock row
         Row(
           children: [
             Text(
@@ -2133,7 +2230,6 @@ class _AttributeSets extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // title row
                       Row(
                         children: [
                           Text(
@@ -2170,7 +2266,6 @@ class _AttributeSets extends StatelessWidget {
                           ],
                         ],
                       ),
-
                       if (hasError) ...[
                         const SizedBox(height: 4),
                         Text(
@@ -2181,9 +2276,7 @@ class _AttributeSets extends StatelessWidget {
                           ),
                         ),
                       ],
-
                       const SizedBox(height: 8),
-
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
@@ -2262,7 +2355,6 @@ class _AttributeSets extends StatelessWidget {
                                   ),
                                 );
                               }
-                              // text option
                               return GestureDetector(
                                 onTap:
                                     isUnavailable
@@ -2388,7 +2480,6 @@ class _QuantityAndAddToCart extends StatelessWidget {
         const SizedBox(height: 12),
         Row(
           children: [
-            // Quantity controls
             Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: 4.0,
@@ -2449,7 +2540,6 @@ class _QuantityAndAddToCart extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 16),
-            // Add to Cart
             Expanded(
               child: SizedBox(
                 height: 52,
@@ -2649,13 +2739,11 @@ class _ReviewsBlock extends StatelessWidget {
   final int count;
   final bool isLoggedIn;
   final bool hasReviewed;
-
   final int selectedRating;
   final void Function(int) onTapStar;
   final TextEditingController commentController;
   final VoidCallback? onSubmit;
   final bool isSubmitting;
-
   final String Function(String) parseDate;
 
   const _ReviewsBlock({
@@ -2695,7 +2783,6 @@ class _ReviewsBlock extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 10),
-
         if (count > 0)
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -2738,9 +2825,7 @@ class _ReviewsBlock extends StatelessWidget {
               ),
             ],
           ),
-
         const SizedBox(height: 16),
-
         if (isLoggedIn && !hasReviewed)
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2967,15 +3052,12 @@ class _ReviewsBlock extends StatelessWidget {
               ),
             ],
           ),
-
         const SizedBox(height: 24),
-
         Text(
           'product.top_reviews'.tr(),
           style: kAppTextStyle(fontSize: 16, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 16),
-
         if (isLoading)
           const Center(
             child: CircularProgressIndicator(color: AppColors.primary),
@@ -2990,7 +3072,7 @@ class _ReviewsBlock extends StatelessWidget {
         else if (reviews.isEmpty)
           Center(
             child: Text(
-              'No reviews yet',
+              'no_review_yet'.tr(),
               style: kAppTextStyle(
                 color: AppColors.getSecondaryTextColor(context),
                 fontSize: 14,
@@ -3247,7 +3329,6 @@ class _RelatedProductCard extends StatelessWidget {
                   height: 120,
                   width: double.infinity,
                   fit: BoxFit.cover,
-
                   cacheWidth: cacheW,
                 ),
               ),
@@ -3322,7 +3403,6 @@ class _RelatedProductCard extends StatelessWidget {
                   textDirection: Directionality.of(context),
                   child: Row(
                     children: [
-                      // Main Price with Riyal Symbol
                       Flexible(
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -3351,8 +3431,6 @@ class _RelatedProductCard extends StatelessWidget {
                           ],
                         ),
                       ),
-
-                      // Original Price with Riyal Symbol (if discount exists)
                       if (originalPrice != null && originalPrice! > price) ...[
                         const SizedBox(width: 8),
                         Flexible(

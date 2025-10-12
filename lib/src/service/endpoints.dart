@@ -63,4 +63,5 @@ class ApiPaths {
 
   static String cartById(int id) => '/api/carts/$id';
   static const String createCheckout = '/api/carts/createCheckout';
+  static String createGeideaCheckout = '/api/carts/createGeideaCheckout';
 }

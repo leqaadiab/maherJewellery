@@ -50,15 +50,13 @@ class _CheckoutScreenState extends State<CheckoutScreen>
   Address? _selectedAddress;
 
   String _paymentMethod = 'transfer';
-  PaymentType?
-  _selectedPaymentType; // Store PaymentType object instead of just string
+  PaymentType? _selectedPaymentType;
   InstalmentOption? _selectedInstalment;
   bool _giftPackaging = true;
 
   // Totals - Fixed tax calculation
   double _grandTotal = 0;
 
-  // Calculate taxes properly: Subtotal = Total/1.15, Tax = Total - Subtotal
   double get _subtotal => _grandTotal / 1.15;
   double get _tax => _grandTotal - _subtotal;
   double get _shippingPrice => _selectedShipping?.value ?? 0;
@@ -102,11 +100,8 @@ class _CheckoutScreenState extends State<CheckoutScreen>
 
       List<PaymentType> types = [];
       try {
-        // Pass the grand total to payment service
         types = await _paymentService.getPaymentTypes(_grandTotal);
-      } catch (_) {
-        /* ignore */
-      }
+      } catch (_) {}
 
       setState(() {
         _shipping = shipping;
@@ -126,7 +121,6 @@ class _CheckoutScreenState extends State<CheckoutScreen>
     }
   }
 
-  // ---------- Helpers ----------
   String _tamaraLocale() {
     final l = context.locale;
     return l.languageCode == 'ar' ? 'ar_SA' : 'en_US';
@@ -187,6 +181,58 @@ class _CheckoutScreenState extends State<CheckoutScreen>
       );
       _snack(tr('checkout.order_received_success'), ok: true);
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+    } on AuthRequiredException {
+      _snack(tr('auth.login_required'));
+    } catch (e) {
+      _snack(tr('checkout.order_place_failed', namedArgs: {'error': '$e'}));
+    } finally {
+      if (mounted) setState(() => _placing = false);
+    }
+  }
+
+  Future<void> _placeOrderGeidea() async {
+    if (_selectedShipping == null) {
+      return _snack(tr('checkout.select_shipping_first'));
+    }
+    if (_selectedAddress == null) {
+      return _snack(tr('checkout.select_address_first'));
+    }
+
+    setState(() => _placing = true);
+    try {
+      try {
+        await _cartService.placeOrder(
+          paymentMethod: 'geidea',
+          shippingMethodsId: _selectedShipping!.id,
+          shippingPrice: _selectedShipping!.value,
+          giftPackaging: _giftPackaging,
+          addressesId: _selectedAddress!.id,
+          done: false,
+          tamaraFee: 0,
+        );
+      } catch (_) {}
+
+      final cartId = await _cartService.getCurrentCartId();
+      if (cartId == null) throw Exception('Cart not found');
+
+      final url = await _paymentService.createGeideaCheckout(cartsId: cartId);
+      if (url == null) throw Exception('Geidea URL not returned');
+
+      if (!mounted) return;
+      final ok = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder:
+              (_) => PaymentWebViewScreen(url: url.toString(), title: 'Geidea'),
+        ),
+      );
+
+      if (ok == true) {
+        _snack(tr('checkout.order_received_success'), ok: true);
+        if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+      } else if (ok == false) {
+        _snack(tr('checkout.payment_cancelled'));
+      }
     } on AuthRequiredException {
       _snack(tr('auth.login_required'));
     } catch (e) {
@@ -274,18 +320,17 @@ class _CheckoutScreenState extends State<CheckoutScreen>
     if (paymentType.isPayNow) {
       return tr(
         'checkout.pay_now_with_provider',
-        namedArgs: {'provider': paymentType.displayName(context)},
+        namedArgs: {'provider': 'Tamara'},
       );
     } else if (paymentType.isInstalments) {
       return tr(
         'checkout.instalments_with_provider',
-        namedArgs: {'provider': paymentType.displayName(context)},
+        namedArgs: {'provider': 'Tamara'},
       );
     }
     return paymentType.displayName(context);
   }
 
-  // ---------- UI ----------
   @override
   Widget build(BuildContext context) {
     final isRtl = Directionality.of(context) == ui.TextDirection.rtl;
@@ -437,8 +482,7 @@ class _CheckoutScreenState extends State<CheckoutScreen>
               (method, paymentType) => setState(() {
                 _paymentMethod = method;
                 _selectedPaymentType = paymentType;
-                _selectedInstalment =
-                    null; // Reset instalments when payment method changes
+                _selectedInstalment = null;
               }),
           onInstalmentChanged:
               (opt) => setState(() => _selectedInstalment = opt),
@@ -454,6 +498,7 @@ class _CheckoutScreenState extends State<CheckoutScreen>
           shippingMethod: _selectedShipping,
           address: _selectedAddress,
           paymentType: _selectedPaymentType,
+          paymentMethod: _paymentMethod,
           giftPackaging: _giftPackaging,
         );
       default:
@@ -509,8 +554,10 @@ class _CheckoutScreenState extends State<CheckoutScreen>
                         ? () {
                           if (_paymentMethod == 'transfer') {
                             _placeOrderTransfer();
+                          } else if (_paymentMethod == 'geidea') {
+                            _placeOrderGeidea();
                           } else {
-                            _placeOrderOnline(); // Now handles any online payment
+                            _placeOrderOnline();
                           }
                         }
                         : _next,
@@ -553,7 +600,6 @@ class _CheckoutScreenState extends State<CheckoutScreen>
 
 // ====================== Sub Widgets ======================
 
-// Shipping
 class _ShippingStep extends StatelessWidget {
   final List<ShippingMethod> methods;
   final ShippingMethod? selected;
@@ -601,7 +647,6 @@ class _ShippingStep extends StatelessWidget {
   }
 }
 
-// Address
 class _AddressStep extends StatelessWidget {
   final List<Address> addresses;
   final Address? selected;
@@ -684,6 +729,7 @@ class _PaymentStep extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
+        // Transfer (always available)
         _SelectCard.radio(
           title: tr('checkout.payment_transfer_title'),
           subtitle: tr('checkout.payment_transfer_subtitle'),
@@ -693,6 +739,17 @@ class _PaymentStep extends StatelessWidget {
           onChanged: (value) => onPaymentMethodChanged(value, null),
         ),
 
+        // Geidea (always available)
+        _SelectCard.radio(
+          title: 'geidea_title'.tr(),
+          subtitle: tr('geidea_subtitle'),
+          icon: Icons.credit_card_outlined,
+          value: 'geidea',
+          groupValue: paymentMethod,
+          onChanged: (value) => onPaymentMethodChanged(value, null),
+        ),
+
+        // Dynamic payment methods from API with Tamara label
         ...paymentTypes.map((paymentType) {
           IconData icon = Icons.payment_outlined;
           String value = paymentType.name.toLowerCase();
@@ -703,14 +760,14 @@ class _PaymentStep extends StatelessWidget {
             icon = Icons.credit_card_outlined;
             title = tr(
               'checkout.pay_now_with_provider',
-              namedArgs: {'provider': paymentType.displayName(context)},
+              namedArgs: {'provider': 'tamara'.tr()},
             );
             subtitle = tr('checkout.pay_now_subtitle');
           } else if (paymentType.isInstalments) {
             icon = Icons.credit_score_outlined;
             title = tr(
               'checkout.instalments_with_provider',
-              namedArgs: {'provider': paymentType.displayName(context)},
+              namedArgs: {'provider': 'tamara'.tr()},
             );
             subtitle = tr('checkout.instalments_subtitle');
           } else {
@@ -730,6 +787,7 @@ class _PaymentStep extends StatelessWidget {
           );
         }),
 
+        // Instalments picker
         if (selectedPaymentType?.isInstalments == true)
           _InstalmentsPicker(
             type: selectedPaymentType!,
@@ -780,7 +838,7 @@ class _InstalmentsPicker extends StatelessWidget {
           Text(
             tr(
               'checkout.select_instalments_for_provider',
-              namedArgs: {'provider': type.displayName(context)},
+              namedArgs: {'provider': 'tamara'.tr()},
             ),
             style: kAppTextStyle(
               color: const Color(0xFFbba97b),
@@ -867,6 +925,7 @@ class _SummaryStep extends StatelessWidget {
   final ShippingMethod? shippingMethod;
   final Address? address;
   final PaymentType? paymentType;
+  final String paymentMethod;
   final bool giftPackaging;
 
   const _SummaryStep({
@@ -878,14 +937,21 @@ class _SummaryStep extends StatelessWidget {
     required this.shippingMethod,
     required this.address,
     required this.paymentType,
+    required this.paymentMethod,
     required this.giftPackaging,
   });
 
   @override
   Widget build(BuildContext context) {
     IconData icon() {
-      if (paymentType == null) {
+      if (paymentMethod == 'transfer') {
         return Icons.account_balance_outlined;
+      }
+      if (paymentMethod == 'geidea') {
+        return Icons.credit_card_outlined;
+      }
+      if (paymentType == null) {
+        return Icons.payment_outlined;
       }
       if (paymentType!.isPayNow) {
         return Icons.credit_card_outlined;
@@ -897,18 +963,24 @@ class _SummaryStep extends StatelessWidget {
     }
 
     String name(BuildContext context) {
-      if (paymentType == null) {
+      if (paymentMethod == 'transfer') {
         return tr('checkout.payment_transfer_title');
+      }
+      if (paymentMethod == 'geidea') {
+        return 'Geidea';
+      }
+      if (paymentType == null) {
+        return paymentMethod;
       }
       if (paymentType!.isPayNow) {
         return tr(
           'checkout.pay_now_with_provider',
-          namedArgs: {'provider': paymentType!.displayName(context)},
+          namedArgs: {'provider': 'Tamara'},
         );
       } else if (paymentType!.isInstalments) {
         return tr(
           'checkout.instalments_with_provider',
-          namedArgs: {'provider': paymentType!.displayName(context)},
+          namedArgs: {'provider': 'Tamara'},
         );
       }
       return paymentType!.displayName(context);
@@ -955,7 +1027,7 @@ class _SummaryStep extends StatelessWidget {
                       width: 14,
                       height: 14,
                       colorFilter: const ColorFilter.mode(
-                        Color(0xFF10B981), // Same green color as text
+                        Color(0xFF10B981),
                         BlendMode.srcIn,
                       ),
                     ),
@@ -1023,12 +1095,9 @@ class _SummaryStep extends StatelessWidget {
 class _SelectCard extends StatelessWidget {
   final String title, subtitle;
   final IconData icon;
-
-  // base mode (selectable card)
   final bool selected;
   final VoidCallback? onTap;
   final bool isPrice;
-  // radio mode (single-select)
   final String? value, groupValue;
   final ValueChanged<String>? onChanged;
 
@@ -1090,7 +1159,6 @@ class _SelectCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      // Subtitle with Riyal Symbol
                       Directionality(
                         textDirection: Directionality.of(context),
                         child: Row(
@@ -1252,7 +1320,7 @@ class _TotalCard extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      total.toStringAsFixed(2), // Just the amount without SAR
+                      total.toStringAsFixed(2),
                       style: kAppTextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w800,
@@ -1265,7 +1333,7 @@ class _TotalCard extends StatelessWidget {
                       width: 20,
                       height: 20,
                       colorFilter: const ColorFilter.mode(
-                        Colors.white, // Same white color as text
+                        Colors.white,
                         BlendMode.srcIn,
                       ),
                     ),
@@ -1304,7 +1372,7 @@ class _TotalCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                value.toStringAsFixed(2), // Just the amount without SAR
+                value.toStringAsFixed(2),
                 style: kAppTextStyle(
                   color: white ? Colors.white : const Color(0xFF1E293B),
                   fontWeight: FontWeight.w700,
@@ -1316,9 +1384,7 @@ class _TotalCard extends StatelessWidget {
                 width: 14,
                 height: 14,
                 colorFilter: ColorFilter.mode(
-                  white
-                      ? Colors.white
-                      : const Color(0xFF1E293B), // Match text color
+                  white ? Colors.white : const Color(0xFF1E293B),
                   BlendMode.srcIn,
                 ),
               ),
@@ -1660,7 +1726,6 @@ class _PaymentWebViewScreenState extends State<PaymentWebViewScreen> {
   }
 }
 
-// Extension for better null safety
 extension FirstWhereOrNull<T> on Iterable<T> {
   T? get firstOrNull => isEmpty ? null : first;
   T? firstWhereOrNull(bool Function(T) test) {

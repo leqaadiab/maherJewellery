@@ -18,14 +18,17 @@ class HomeController extends GetxController {
   // Reactive state variables
   final isLoading = true.obs;
   final adsLoading = true.obs;
-  final error = RxnString(); // Rxn<String> for nullable string
-  final adsError = RxnString(); // Added for ads error state
+  final error = RxnString();
+  final adsError = RxnString();
+
   final featuredCategories = <Category>[].obs;
+  final allCategories = <Category>[].obs; // 👈 جديد: كل الفئات
   final featuredBrands = <Brand>[].obs;
+
   final flashSaleProducts = <Map<String, dynamic>>[].obs;
-  final flashSaleEndTime =
-      Rxn<DateTime>(); // Rxn<DateTime> for nullable DateTime
+  final flashSaleEndTime = Rxn<DateTime>();
   final flashSaleName = ''.obs;
+
   final categoryProducts = <int, List<Product>>{}.obs;
   final ads = <Ad>[].obs;
 
@@ -41,51 +44,41 @@ class HomeController extends GetxController {
     adsError.value = null;
     try {
       final fetchedAds = await _adService.getAds();
-
       ads.assignAll(fetchedAds);
     } catch (e) {
       adsError.value = e.toString();
-      ads.assignAll([]); // Clear ads on error
+      ads.assignAll([]);
     } finally {
       adsLoading.value = false;
     }
   }
 
-  // home_controller.dart
   Future<void> loadAllData() async {
     isLoading.value = true;
     error.value = null;
 
     try {
-      // 1) Flash sale
-      // try {
-      //   final flashSaleData = await _productService.getFlashSaleProducts();
-      //   if (flashSaleData.isNotEmpty) {
-      //     flashSaleEndTime.value = flashSaleData['endDate'] as DateTime?;
-      //     flashSaleName.value = flashSaleData['name'] as String? ?? '';
-      //     final list = (flashSaleData['products'] as List?) ?? const [];
-      //     flashSaleProducts.assignAll(
-      //       list.map<Map<String, dynamic>>((e) => Map<String, dynamic>.from(e)),
-      //     );
-      //   } else {
-      //     flashSaleProducts.clear();
-      //   }
-      // } catch (e) {
-      //   debugPrint('flashSale error: $e');
-      //   flashSaleProducts.clear();
-      // }
-
-      // 2) Featured categories
+      // 1) Featured categories
       List<Category> categories = [];
       try {
         categories = await _categoryService.getCategoriesTree();
-        featuredCategories.assignAll(categories);
+
+        // 👇 نخلي أول 8 بس للأقسام المميزة
+        if (categories.length > 8) {
+          featuredCategories.assignAll(categories.take(8));
+        } else {
+          featuredCategories.assignAll(categories);
+        }
+
+        // 👇 كل الفئات للجزء الجديد
+        allCategories.assignAll(categories);
       } catch (e) {
         debugPrint('categories error: $e');
         featuredCategories.clear();
+        allCategories.clear();
       }
 
-      // 3) Featured brands (ما نخليش أي error يطلع لفوق)
+      // 2) Featured brands
       try {
         final brands = await _brandService.getBrands(isFeatured: true);
         featuredBrands.assignAll(brands);
@@ -94,7 +87,7 @@ class HomeController extends GetxController {
         featuredBrands.clear();
       }
 
-      // 4) Products per category
+      // 3) Products per category
       try {
         await Future.wait(categories.map((c) => loadProductsForCategory(c.id)));
       } catch (e) {

@@ -1060,35 +1060,30 @@ class _WishlistScreenState extends State<WishlistScreen>
               const SizedBox(height: 4),
 
               // Rating
-              if (rating != null && rating > 0)
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.star_rounded,
-                      color: Colors.amber,
-                      size: 14,
+              Row(
+                children: [
+                  const Icon(Icons.star_rounded, color: Colors.amber, size: 14),
+                  const SizedBox(width: 4),
+                  Text(
+                    rating?.toStringAsFixed(1) ?? '0.0',
+                    style: kAppTextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.getSecondaryTextColor(context),
                     ),
+                  ),
+                  if (reviewsCount != null && reviewsCount > 0) ...[
                     const SizedBox(width: 4),
                     Text(
-                      rating.toStringAsFixed(1),
+                      '($reviewsCount)',
                       style: kAppTextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.getSecondaryTextColor(context),
+                        fontSize: 11,
+                        color: AppColors.getHintTextColor(context),
                       ),
                     ),
-                    if (reviewsCount != null && reviewsCount > 0) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        '($reviewsCount)',
-                        style: kAppTextStyle(
-                          fontSize: 11,
-                          color: AppColors.getHintTextColor(context),
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
+              ),
 
               const Spacer(),
 
@@ -1342,35 +1337,30 @@ class _WishlistScreenState extends State<WishlistScreen>
               const SizedBox(height: 8),
 
               // Rating
-              if (rating != null && rating > 0)
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.star_rounded,
-                      color: Colors.amber,
-                      size: 16,
+              Row(
+                children: [
+                  const Icon(Icons.star_rounded, color: Colors.amber, size: 16),
+                  const SizedBox(width: 4),
+                  Text(
+                    rating?.toStringAsFixed(1) ?? '0.0',
+                    style: kAppTextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.getSecondaryTextColor(context),
                     ),
+                  ),
+                  if (reviewsCount != null && reviewsCount > 0) ...[
                     const SizedBox(width: 4),
                     Text(
-                      rating.toStringAsFixed(1),
+                      '( $reviewsCount )',
                       style: kAppTextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.getSecondaryTextColor(context),
+                        fontSize: 12,
+                        color: AppColors.getHintTextColor(context),
                       ),
                     ),
-                    if (reviewsCount != null && reviewsCount > 0) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        '( $reviewsCount )',
-                        style: kAppTextStyle(
-                          fontSize: 12,
-                          color: AppColors.getHintTextColor(context),
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
+              ),
 
               const SizedBox(height: 8),
 
@@ -1384,7 +1374,9 @@ class _WishlistScreenState extends State<WishlistScreen>
                       children: [
                         Text(
                           productData['price_formatted']?.toString() ??
-                              price.toStringAsFixed(2), // Remove SAR from fallback
+                              price.toStringAsFixed(
+                                2,
+                              ), // Remove SAR from fallback
                           style: kAppTextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
@@ -1410,8 +1402,11 @@ class _WishlistScreenState extends State<WishlistScreen>
                       Row(
                         children: [
                           Text(
-                            productData['original_price_formatted']?.toString() ??
-                                originalPrice.toStringAsFixed(2), // Remove SAR from fallback
+                            productData['original_price_formatted']
+                                    ?.toString() ??
+                                originalPrice.toStringAsFixed(
+                                  2,
+                                ), // Remove SAR from fallback
                             style: kAppTextStyle(
                               fontSize: 14,
                               color: AppColors.getHintTextColor(context),

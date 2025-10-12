@@ -25,7 +25,7 @@ class ProductScreen extends StatefulWidget {
   final String? brandName;
   final String? categorySlug;
   final String? parentSlug;
-  final Map<String, dynamic>? initialFilters; // إضافة هذا
+  final Map<String, dynamic>? initialFilters;
 
   const ProductScreen({
     super.key,
@@ -43,21 +43,25 @@ class ProductScreen extends StatefulWidget {
 }
 
 class _ProductScreenState extends State<ProductScreen>
-    with TickerProviderStateMixin {
-  Map<String, String> get _sortOptions => {
-    'default_sorting': tr('explorer.default_sorting'),
-    'price_asc': tr('explorer.price_asc'),
-    'price_desc': tr('explorer.price_desc'),
-    'date_desc': tr('explorer.date_desc'),
-    'date_asc': tr('explorer.date_asc'),
+    with TickerProviderStateMixin, AutomaticKeepAliveClientMixin {
+  // Cache sort options to avoid recreating
+  static final Map<String, String> _sortOptionsCache = {
+    'default_sorting': 'explorer.default_sorting',
+    'price_asc': 'explorer.price_asc',
+    'price_desc': 'explorer.price_desc',
+    'date_desc': 'explorer.date_desc',
+    'date_asc': 'explorer.date_asc',
   };
+
+  Map<String, String> get _sortOptions =>
+      _sortOptionsCache.map((k, v) => MapEntry(k, tr(v)));
 
   bool _isGridView = true;
   String _sortBy = 'default_sorting';
   bool _isLoading = true;
   bool _isLoadingMore = false;
   String? _error;
-  bool _sortingFailed = false; // Track if sorting is causing issues
+  bool _sortingFailed = false;
 
   final ProductService _productService = ProductService();
   List<Product> _products = [];
@@ -71,8 +75,11 @@ class _ProductScreenState extends State<ProductScreen>
   int _lastPage = 1;
 
   final ScrollController _scrollController = ScrollController();
+
+  // Optimized rating cache with batch loading
   final Map<int, double> _ratingAvg = {};
   final Map<int, int> _ratingCount = {};
+  final Set<int> _ratingLoadingSet = {};
 
   // Animation controllers
   late AnimationController _filterAnimationController;
@@ -80,16 +87,26 @@ class _ProductScreenState extends State<ProductScreen>
   late Animation<double> _filterSlideAnimation;
   late Animation<double> _viewToggleAnimation;
 
-  bool _showSearchBar = false;
-  final TextEditingController _searchController = TextEditingController();
-  final FocusNode _searchFocusNode = FocusNode();
+  // Performance optimizations
+  Timer? _debounceTimer;
+  bool _isDisposed = false;
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
+    _initializeScreen();
+  }
+
+  void _initializeScreen() {
+    // Initialize filters
     if (widget.initialFilters != null) {
       _filterParams = Map<String, dynamic>.from(widget.initialFilters!);
     }
+
+    // Initialize animations
     _filterAnimationController = AnimationController(
       duration: const Duration(milliseconds: 300),
       vsync: this,
@@ -110,6 +127,7 @@ class _ProductScreenState extends State<ProductScreen>
       CurvedAnimation(parent: _viewToggleController, curve: Curves.elasticOut),
     );
 
+    // Set initial filters
     if (widget.categoryId != null) {
       _filterParams['categories'] = [widget.categoryId];
     }
@@ -119,87 +137,145 @@ class _ProductScreenState extends State<ProductScreen>
 
     _title = widget.categoryName ?? 'explorer.title'.tr();
 
+    // Initialize data loading and listeners
+    _initializeDataAndListeners();
+
+    // Start animations
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_isDisposed) {
+        _filterAnimationController.forward();
+        _viewToggleController.forward();
+      }
+    });
+  }
+
+  void _initializeDataAndListeners() {
     _fetchProducts();
     _loadCartCount();
     _setupCartCountListener();
     _setupScrollListener();
-
-    // Start animations
-    _filterAnimationController.forward();
-    _viewToggleController.forward();
   }
 
   @override
   void dispose() {
+    _isDisposed = true;
+    _debounceTimer?.cancel();
     _filterAnimationController.dispose();
     _viewToggleController.dispose();
     _cartCountSubscription?.cancel();
     _scrollController.dispose();
-    _searchController.dispose();
-    _searchFocusNode.dispose();
     super.dispose();
   }
 
   Future<void> _loadCartCount() async {
-    final count = await CartService.getCartCount();
-    if (mounted) {
-      setState(() => _cartCount = count);
+    if (_isDisposed) return;
+    try {
+      final count = await CartService.getCartCount();
+      if (mounted && !_isDisposed) {
+        setState(() => _cartCount = count);
+      }
+    } catch (e) {
+      debugPrint('Error loading cart count: $e');
     }
   }
 
   void _setupCartCountListener() {
     _cartCountSubscription = CartService.cartCountStream.listen((count) {
-      if (mounted) setState(() => _cartCount = count);
+      if (mounted && !_isDisposed) {
+        setState(() => _cartCount = count);
+      }
     });
   }
 
   void _setupScrollListener() {
-    _scrollController.addListener(() {
-      if (_scrollController.position.pixels >=
-          _scrollController.position.maxScrollExtent - 200) {
-        _loadMoreProducts();
-      }
-    });
+    _scrollController.addListener(_onScroll);
   }
 
-  Future<void> _hydrateRatingsFor(List<Product> products) async {
-    final futures = <Future>[];
-    for (final p in products) {
-      final id = p.id;
-
-      if (_ratingAvg.containsKey(id) && _ratingCount.containsKey(id)) continue;
-
-      final modelAvg = (p.reviewsAvg is num) ? (p.reviewsAvg?.toDouble()) : 0.0;
-      final modelCount = p.reviewsCount;
-      if (modelAvg! > 0 && modelCount > 0) {
-        _ratingAvg[id] = modelAvg;
-        _ratingCount[id] = modelCount;
-        continue;
-      }
-
-      futures.add(
-        _productService
-            .getRatingForProductCached(id)
-            .then((r) {
-              if (!mounted || r == null) return;
-              setState(() {
-                _ratingAvg[id] = (r['avg'] as num).toDouble();
-                _ratingCount[id] = (r['count'] as num).toInt();
-              });
-            })
-            .catchError((e) {
-              // Silently handle rating fetch errors
-              debugPrint('Failed to fetch rating for product $id: $e');
-            }),
-      );
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 200) {
+      _loadMoreProducts();
     }
-    if (futures.isNotEmpty) {
+  }
+
+  // Optimized batch rating loading
+  Future<void> _batchLoadRatings(List<Product> products) async {
+    if (_isDisposed) return;
+
+    final productsNeedingRatings =
+        products.where((p) {
+          final id = p.id;
+          if (_ratingAvg.containsKey(id) && _ratingCount.containsKey(id))
+            return false;
+          if (_ratingLoadingSet.contains(id)) return false;
+
+          // Check if model already has ratings
+          final modelAvg =
+              (p.reviewsAvg is num) ? p.reviewsAvg?.toDouble() : 0.0;
+          final modelCount = p.reviewsCount;
+          if (modelAvg! > 0 && modelCount > 0) {
+            _ratingAvg[id] = modelAvg;
+            _ratingCount[id] = modelCount;
+            return false;
+          }
+
+          return true;
+        }).toList();
+
+    if (productsNeedingRatings.isEmpty) return;
+
+    // Mark as loading
+    for (final p in productsNeedingRatings) {
+      _ratingLoadingSet.add(p.id);
+    }
+
+    // Load ratings in batches of 5 to avoid overwhelming the API
+    const batchSize = 5;
+    for (int i = 0; i < productsNeedingRatings.length; i += batchSize) {
+      if (_isDisposed) break;
+
+      final batch = productsNeedingRatings.skip(i).take(batchSize);
+      final futures = batch.map(
+        (product) => _loadSingleRating(product.id).catchError((e) {
+          debugPrint('Failed to fetch rating for product ${product.id}: $e');
+          return null;
+        }),
+      );
+
       await Future.wait(futures);
+
+      // Add small delay between batches to prevent API throttling
+      if (i + batchSize < productsNeedingRatings.length) {
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+    }
+
+    // Remove from loading set
+    for (final p in productsNeedingRatings) {
+      _ratingLoadingSet.remove(p.id);
+    }
+  }
+
+  Future<void> _loadSingleRating(int productId) async {
+    if (_isDisposed) return;
+
+    try {
+      final rating = await _productService.getRatingForProductCached(productId);
+      if (rating != null && mounted && !_isDisposed) {
+        setState(() {
+          _ratingAvg[productId] = (rating['avg'] as num).toDouble();
+          _ratingCount[productId] = (rating['count'] as num).toInt();
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading rating for product $productId: $e');
     }
   }
 
   // Enhanced fetch products with robust error handling
   Future<void> _fetchProducts({bool reset = true}) async {
+    if (_isDisposed) return;
+
     int? pInt(dynamic v) => v is int ? v : int.tryParse('$v');
     double? pDouble(dynamic v) =>
         v is num ? v.toDouble() : double.tryParse('$v');
@@ -240,11 +316,13 @@ class _ProductScreenState extends State<ProductScreen>
 
     try {
       if (reset) {
-        setState(() {
-          _isLoading = true;
-          _error = null;
-          _currentPage = 1;
-        });
+        if (mounted && !_isDisposed) {
+          setState(() {
+            _isLoading = true;
+            _error = null;
+            _currentPage = 1;
+          });
+        }
       }
 
       final int? colorId = pInt(
@@ -292,7 +370,7 @@ class _ProductScreenState extends State<ProductScreen>
         }
       }
 
-      _handleSuccessfulResponse(response, reset);
+      await _handleSuccessfulResponse(response, reset);
     } catch (e) {
       await _handleFetchError(e, reset);
     }
@@ -320,11 +398,9 @@ class _ProductScreenState extends State<ProductScreen>
         sortType: sortType,
       );
     } catch (e) {
-      if (e.toString().toLowerCase().contains('sort') ||
-          e.toString().contains('500') ||
-          e.toString().toLowerCase().contains('internal server error')) {
+      if (_isSortingError(e)) {
         _sortingFailed = true;
-        if (mounted) {
+        if (mounted && !_isDisposed) {
           _showSortingErrorSnackBar();
         }
         // Retry without sorting
@@ -352,12 +428,9 @@ class _ProductScreenState extends State<ProductScreen>
         limit: 24,
       );
     } catch (e) {
-      if (e.toString().toLowerCase().contains('sort') ||
-          e.toString().toLowerCase().contains('order') ||
-          e.toString().contains('500') ||
-          e.toString().toLowerCase().contains('internal server error')) {
+      if (_isSortingError(e)) {
         _sortingFailed = true;
-        if (mounted) {
+        if (mounted && !_isDisposed) {
           _showSortingErrorSnackBar();
         }
         // Retry without sorting
@@ -401,11 +474,9 @@ class _ProductScreenState extends State<ProductScreen>
         sortType: sortType,
       );
     } catch (e) {
-      if (e.toString().toLowerCase().contains('sort') ||
-          e.toString().contains('500') ||
-          e.toString().toLowerCase().contains('internal server error')) {
+      if (_isSortingError(e)) {
         _sortingFailed = true;
-        if (mounted) {
+        if (mounted && !_isDisposed) {
           _showSortingErrorSnackBar();
         }
         // Retry without sorting
@@ -423,7 +494,20 @@ class _ProductScreenState extends State<ProductScreen>
     }
   }
 
-  void _handleSuccessfulResponse(Map<String, dynamic> response, bool reset) {
+  bool _isSortingError(dynamic error) {
+    final errorStr = error.toString().toLowerCase();
+    return errorStr.contains('sort') ||
+        errorStr.contains('order') ||
+        errorStr.contains('500') ||
+        errorStr.contains('internal server error');
+  }
+
+  Future<void> _handleSuccessfulResponse(
+    Map<String, dynamic> response,
+    bool reset,
+  ) async {
+    if (_isDisposed) return;
+
     final List<Product> products = List<Product>.from(
       (response['data'] as List),
     );
@@ -437,7 +521,7 @@ class _ProductScreenState extends State<ProductScreen>
     final int lastPage =
         (meta['last_page'] ?? meta['totalPages'] ?? 1) as int? ?? 1;
 
-    if (mounted) {
+    if (mounted && !_isDisposed) {
       setState(() {
         if (reset) {
           _products = products;
@@ -448,26 +532,24 @@ class _ProductScreenState extends State<ProductScreen>
         _lastPage = lastPage;
         _isLoading = false;
         _isLoadingMore = false;
-        _error = null; // Clear any previous errors
+        _error = null;
       });
     }
 
-    _hydrateRatingsFor(products);
+    // Load ratings in background without blocking UI
+    _batchLoadRatings(products);
   }
 
   Future<void> _handleFetchError(dynamic error, bool reset) async {
+    if (_isDisposed) return;
+
     debugPrint('Product fetch error: $error');
 
     // If it's a sorting-related error and we haven't tried without sorting yet
-    if (!_sortingFailed &&
-        (error.toString().toLowerCase().contains('sort') ||
-            error.toString().toLowerCase().contains('order') ||
-            error.toString().contains('500') ||
-            error.toString().toLowerCase().contains('internal server error'))) {
+    if (!_sortingFailed && _isSortingError(error)) {
       _sortingFailed = true;
-      if (mounted) {
+      if (mounted && !_isDisposed) {
         _showSortingErrorSnackBar();
-        // Reset sort to default and retry
         setState(() {
           _sortBy = 'default_sorting';
         });
@@ -479,97 +561,19 @@ class _ProductScreenState extends State<ProductScreen>
     }
 
     // For other errors or if sorting retry also failed
-    if (mounted) {
+    if (mounted && !_isDisposed) {
       setState(() {
-        _error =
-            _isLoadingMore
-                ? null
-                : error.toString(); // Don't show error for load more failures
+        _error = _isLoadingMore ? null : error.toString();
         _isLoading = false;
         _isLoadingMore = false;
       });
 
-      // Show a user-friendly error message
       _showErrorSnackBar(error);
     }
   }
 
-  void _showSortingErrorSnackBar() {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(
-              Icons.warning_amber_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                'sort_set_to_default'.tr(),
-                style: kAppTextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w500,
-                  fontSize: 14,
-                ),
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: Colors.orange,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        margin: const EdgeInsets.all(16),
-        duration: const Duration(seconds: 4),
-      ),
-    );
-  }
-
-  void _showErrorSnackBar(dynamic error) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(
-              Icons.error_outline_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                'Failed to load products. Please try again.',
-                style: kAppTextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w500,
-                  fontSize: 14,
-                ),
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: AppColors.error,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        margin: const EdgeInsets.all(16),
-        duration: const Duration(seconds: 3),
-        action: SnackBarAction(
-          label: 'Retry',
-          textColor: Colors.white,
-          onPressed: () {
-            _currentPage = 1;
-            _fetchProducts();
-          },
-        ),
-      ),
-    );
-  }
-
   Future<void> _loadMoreProducts() async {
-    if (_isLoading || _isLoadingMore) return;
+    if (_isLoading || _isLoadingMore || _isDisposed) return;
     if (_currentPage >= _lastPage) return;
 
     setState(() {
@@ -635,11 +639,13 @@ class _ProductScreenState extends State<ProductScreen>
     );
   }
 
-  // Enhanced sort handling with error recovery
+  // Enhanced sort handling with debouncing
   void _handleSortChange(String? value) {
-    if (value == null) return;
+    if (value == null || _isDisposed) return;
 
-    // If sorting previously failed, show warning
+    // Cancel previous debounce timer
+    _debounceTimer?.cancel();
+
     if (_sortingFailed && value != 'default_sorting') {
       _showSortingUnavailableDialog(value);
       return;
@@ -647,11 +653,94 @@ class _ProductScreenState extends State<ProductScreen>
 
     HapticFeedback.selectionClick();
     setState(() => _sortBy = value);
-    _currentPage = 1;
-    _fetchProducts();
+
+    // Debounce the API call
+    _debounceTimer = Timer(const Duration(milliseconds: 500), () {
+      if (!_isDisposed) {
+        _currentPage = 1;
+        _fetchProducts();
+      }
+    });
+  }
+
+  void _showSortingErrorSnackBar() {
+    if (!mounted || _isDisposed) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(
+              Icons.warning_amber_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'sort_set_to_default'.tr(),
+                style: kAppTextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w500,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: Colors.orange,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        margin: const EdgeInsets.all(16),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  void _showErrorSnackBar(dynamic error) {
+    if (!mounted || _isDisposed) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(
+              Icons.error_outline_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Failed to load products. Please try again.',
+                style: kAppTextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w500,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: AppColors.error,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        margin: const EdgeInsets.all(16),
+        duration: const Duration(seconds: 3),
+        action: SnackBarAction(
+          label: 'Retry',
+          textColor: Colors.white,
+          onPressed: () {
+            _currentPage = 1;
+            _sortingFailed = false;
+            _fetchProducts();
+          },
+        ),
+      ),
+    );
   }
 
   void _showSortingUnavailableDialog(String attemptedSort) {
+    if (_isDisposed) return;
+
     showDialog(
       context: context,
       builder:
@@ -701,7 +790,6 @@ class _ProductScreenState extends State<ProductScreen>
               TextButton(
                 onPressed: () {
                   Navigator.of(context).pop();
-                  // Reset sorting failure flag and try again
                   _sortingFailed = false;
                   setState(() => _sortBy = attemptedSort);
                   _currentPage = 1;
@@ -723,6 +811,8 @@ class _ProductScreenState extends State<ProductScreen>
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+
     final isRtl = Directionality.of(context) == ui.TextDirection.rtl;
     final bool showBack =
         widget.categoryId != null ||
@@ -1498,11 +1588,10 @@ class _ProductScreenState extends State<ProductScreen>
           final ratingAvgFromCache = _ratingAvg[pid];
           final ratingCountFromCache = _ratingCount[pid];
 
-          return _buildModernProductCard(
+          return _buildOptimizedProductCard(
             product: product,
-            ratingAvgFromCache: ratingAvgFromCache,
-            ratingCountFromCache: ratingCountFromCache,
             isGridView: true,
+            index: index,
           );
         }, childCount: _products.length),
       ),
@@ -1522,14 +1611,111 @@ class _ProductScreenState extends State<ProductScreen>
 
           return Container(
             margin: const EdgeInsets.only(bottom: 16),
-            child: _buildModernProductCard(
+            child: _buildOptimizedProductCard(
               product: product,
-              ratingAvgFromCache: ratingAvgFromCache,
-              ratingCountFromCache: ratingCountFromCache,
               isGridView: false,
+              index: index,
             ),
           );
         }, childCount: _products.length),
+      ),
+    );
+  }
+
+  void _navigateToProductDetail(Product product) async {
+    if (_isDisposed) return;
+
+    HapticFeedback.lightImpact();
+
+    // Prepare product data for faster detail loading
+    final args =
+        (widget.categorySlug != null && widget.categorySlug!.isNotEmpty)
+            ? {'id': product.id}
+            : {'slug': product.slug};
+
+    // Pre-cache product data to reduce detail screen loading time
+    await ProductService.addToRecentlyViewed({
+      'id': product.id,
+      'slug': product.slug,
+      'name': product.name,
+      'image': product.imageUrl,
+      'price': product.price,
+    });
+
+    if (!mounted || _isDisposed) return;
+
+    final result = await Navigator.push(
+      context,
+      PageRouteBuilder(
+        pageBuilder:
+            (context, animation, secondaryAnimation) =>
+                ProductDetailScreen(product: args),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          const begin = Offset(1.0, 0.0);
+          const end = Offset.zero;
+          const curve = Curves.easeOutCubic;
+
+          var tween = Tween(
+            begin: begin,
+            end: end,
+          ).chain(CurveTween(curve: curve));
+
+          return SlideTransition(
+            position: animation.drive(tween),
+            child: child,
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 300),
+      ),
+    );
+
+    // Update rating cache if returned from detail screen
+    if (result is Map && result['pid'] == product.id && !_isDisposed) {
+      final avg = (result['avg'] as num?)?.toDouble();
+      final count = (result['count'] as num?)?.toInt();
+      if (avg != null && count != null && mounted) {
+        setState(() {
+          _ratingAvg[product.id] = avg;
+          _ratingCount[product.id] = count;
+        });
+      }
+    }
+  }
+
+  Widget _buildOptimizedProductCard({
+    required Product product,
+    required bool isGridView,
+    required int index,
+  }) {
+    final pid = product.id;
+    final ratingAvg = _ratingAvg[pid];
+    final ratingCount = _ratingCount[pid];
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.getCardBackgroundColor(context),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 15,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => _navigateToProductDetail(product),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child:
+                isGridView
+                    ? _buildGridContent(product, ratingAvg, ratingCount)
+                    : _buildListContent(product, ratingAvg, ratingCount),
+          ),
+        ),
       ),
     );
   }
@@ -1691,35 +1877,30 @@ class _ProductScreenState extends State<ProductScreen>
               const SizedBox(height: 6),
 
               // Rating
-              if (ratingAvg != null && ratingAvg > 0)
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.star_rounded,
-                      color: Colors.amber,
-                      size: 16,
+              Row(
+                children: [
+                  const Icon(Icons.star_rounded, color: Colors.amber, size: 16),
+                  const SizedBox(width: 4),
+                  Text(
+                    ratingAvg?.toStringAsFixed(1) ?? '0.0',
+                    style: kAppTextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.getSecondaryTextColor(context),
                     ),
+                  ),
+                  if (ratingCount != null && ratingCount > 0) ...[
                     const SizedBox(width: 4),
                     Text(
-                      ratingAvg.toStringAsFixed(1),
+                      '($ratingCount)',
                       style: kAppTextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.getSecondaryTextColor(context),
+                        fontSize: 11,
+                        color: AppColors.getHintTextColor(context),
                       ),
                     ),
-                    if (ratingCount != null && ratingCount > 0) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        '($ratingCount)',
-                        style: kAppTextStyle(
-                          fontSize: 11,
-                          color: AppColors.getHintTextColor(context),
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
+              ),
 
               const Spacer(),
 
@@ -1860,35 +2041,30 @@ class _ProductScreenState extends State<ProductScreen>
 
               const SizedBox(height: 8),
 
-              if (ratingAvg != null && ratingAvg > 0)
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.star_rounded,
-                      color: Colors.amber,
-                      size: 18,
+              Row(
+                children: [
+                  const Icon(Icons.star_rounded, color: Colors.amber, size: 18),
+                  const SizedBox(width: 4),
+                  Text(
+                    ratingAvg?.toStringAsFixed(1) ?? '0.0',
+                    style: kAppTextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.getSecondaryTextColor(context),
                     ),
+                  ),
+                  if (ratingCount != null && ratingCount > 0) ...[
                     const SizedBox(width: 4),
                     Text(
-                      ratingAvg.toStringAsFixed(1),
+                      '($ratingCount)',
                       style: kAppTextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.getSecondaryTextColor(context),
+                        fontSize: 12,
+                        color: AppColors.getHintTextColor(context),
                       ),
                     ),
-                    if (ratingCount != null && ratingCount > 0) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        '($ratingCount)',
-                        style: kAppTextStyle(
-                          fontSize: 12,
-                          color: AppColors.getHintTextColor(context),
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
+              ),
 
               const SizedBox(height: 8),
 

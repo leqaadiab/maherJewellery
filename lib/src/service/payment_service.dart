@@ -15,7 +15,6 @@ class PaymentService extends BaseService {
         .toList();
   }
 
-
   Future<Uri?> createCheckout({
     required int cartsId,
     required String paymentType,
@@ -30,6 +29,15 @@ class PaymentService extends BaseService {
     };
 
     final res = await post(ApiPaths.createCheckout, payload);
+    final url = (res is Map) ? (res['data']?['checkoutUrl']?.toString()) : null;
+    return (url == null || url.isEmpty) ? null : Uri.parse(url);
+  }
+
+  // في ملف payment_service.dart
+  Future<Uri?> createGeideaCheckout({required int cartsId}) async {
+    final payload = {"cartsId": cartsId};
+
+    final res = await post(ApiPaths.createGeideaCheckout, payload);
     final url = (res is Map) ? (res['data']?['checkoutUrl']?.toString()) : null;
     return (url == null || url.isEmpty) ? null : Uri.parse(url);
   }

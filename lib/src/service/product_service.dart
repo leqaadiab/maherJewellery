@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -11,10 +12,10 @@ import 'endpoints.dart';
 
 class ProductService extends BaseService {
   // ===== Config =====
-  static const bool kApiDebug = false; // فعّلها لو عايز لوجز
+  static const bool kApiDebug = false;
   static const Duration _listTtl = Duration(seconds: 60);
-  static const Duration _detailTtl = Duration(minutes: 5);
-  static const Duration _ratingsTtl = Duration(minutes: 10);
+  static const Duration _detailTtl = Duration(minutes: 10);
+  static const Duration _ratingsTtl = Duration(minutes: 15);
 
   // Recently viewed
   static const String _recentlyViewedKey = 'recently_viewed_products';
@@ -22,13 +23,16 @@ class ProductService extends BaseService {
 
   final UserService _userService = UserService();
 
-  // ===== In-memory caches =====
+  // ===== Optimized caches with LRU eviction =====
   final Map<String, _CacheEntry<Map<String, dynamic>>> _listCache = {};
   final Map<int, _CacheEntry<Map<String, dynamic>>> _detailCache = {};
   final Map<int, _CacheEntry<Map<String, num>>> _ratingCache = {};
 
-  // لمنع تكرار نفس الطلب بالتوازي
-  final Map<String, Future> _inflight = {};
+  // Cache size limits to prevent memory bloat
+  static const int _maxCacheSize = 100;
+
+  // In-flight request tracking to prevent duplicate requests
+  final Map<String, Completer<Map<String, dynamic>>> _inflightRequests = {};
 
   // ===== Debug helpers =====
   String _prettyJson(Object? o) {
@@ -44,7 +48,7 @@ class ProductService extends BaseService {
     debugPrint('[$tag] $msg');
   }
 
-  // -------------------- Utils --------------------
+  // ===== Optimized utility methods =====
   String _absUrl(String? pathOrUrl) {
     if (pathOrUrl == null || pathOrUrl.isEmpty) return '';
     final lo = pathOrUrl.toLowerCase();
@@ -58,26 +62,28 @@ class ProductService extends BaseService {
     final List<String> out = [];
     try {
       if (imagesField is String && imagesField.isNotEmpty) {
-        // ممكن تكون JSON string
-        final decoded = jsonDecode(imagesField);
-        if (decoded is List) {
-          out.addAll(decoded.map((e) => _absUrl(e.toString())));
-        } else {
-          // نص عادي: اعتبره صورة واحدة
+        try {
+          final decoded = jsonDecode(imagesField);
+          if (decoded is List) {
+            out.addAll(decoded.map((e) => _absUrl(e.toString())));
+          } else {
+            out.add(_absUrl(imagesField));
+          }
+        } catch (_) {
           out.add(_absUrl(imagesField));
         }
       } else if (imagesField is List) {
         out.addAll(imagesField.map((e) => _absUrl(e.toString())));
       }
     } catch (_) {
-      // مش JSON: اعتبره مسار واحد
-      out.add(_absUrl(imagesField?.toString()));
+      if (imagesField != null) out.add(_absUrl(imagesField.toString()));
     }
+
     if (out.isEmpty && (fallbackImage?.isNotEmpty ?? false)) {
       out.add(_absUrl(fallbackImage));
     }
-    // نظّف فاضي
-    return out.where((e) => (e).isNotEmpty).toList();
+
+    return out.where((e) => e.isNotEmpty).toList();
   }
 
   double _toDouble(dynamic v) {
@@ -112,7 +118,7 @@ class ProductService extends BaseService {
     }
   }
 
-  // ===== Cache helpers =====
+  // ===== Optimized cache management =====
   T? _cacheGet<T>(Map<dynamic, _CacheEntry<T>> map, dynamic key) {
     final entry = map[key];
     if (entry == null) return null;
@@ -129,18 +135,25 @@ class ProductService extends BaseService {
     T data,
     Duration ttl,
   ) {
+    // LRU eviction when cache is full
+    if (map.length >= _maxCacheSize) {
+      final oldestKey = map.keys.first;
+      map.remove(oldestKey);
+    }
     map[key] = _CacheEntry<T>(data, DateTime.now().add(ttl));
   }
 
-  // ====== Public cache controls (اختياري) ======
+  // ====== Public cache controls ======
   void clearAllCaches() {
     _listCache.clear();
     _detailCache.clear();
     _ratingCache.clear();
+    _inflightRequests.clear();
   }
 
+  // ===== Optimized product mapping =====
   Map<String, dynamic> _mapBackendItemToProductJson(Map<String, dynamic> item) {
-    // صور
+    // Pre-compute commonly used values
     final String mainImage = _absUrl(item['image']?.toString());
     final List<String> images = _normalizeImages(
       item['images'],
@@ -173,7 +186,6 @@ class ProductService extends BaseService {
           item['reviews'],
     );
 
-    //
     final String nameAr = (item['name'] ?? '').toString();
     final String nameEn =
         (item['nameEn'] ?? item['nameEN'] ?? item['name_en'] ?? '').toString();
@@ -220,6 +232,7 @@ class ProductService extends BaseService {
     };
   }
 
+  // ===== Recently Viewed Methods =====
   static Future<void> addToRecentlyViewed(Map<String, dynamic> product) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -259,7 +272,7 @@ class ProductService extends BaseService {
     }
   }
 
-  // -------------------- Listing/Search --------------------
+  // ===== Filter Helper Methods =====
   Map<String, dynamic> _sanitizeFilter(Map<String, dynamic>? filter) {
     if (filter == null || filter.isEmpty) return <String, dynamic>{};
     final m = Map<String, dynamic>.from(filter);
@@ -289,7 +302,7 @@ class ProductService extends BaseService {
       }
     }
 
-    // colorsId / stones -> single int (هذا هو التصحيح المهم)
+    // colorsId / stones -> single int
     if (m['colorsId'] != null && m['colorsId'] is List) {
       final list = m['colorsId'] as List;
       if (list.isNotEmpty) {
@@ -329,7 +342,6 @@ class ProductService extends BaseService {
     return m;
   }
 
-  /// بيلد باراميترات السورت المتوافقة مع مختلف الـ endpoints
   Map<String, String> _sortParams(String? order) {
     String? sortCol;
     String? sortType;
@@ -351,7 +363,6 @@ class ProductService extends BaseService {
         sortType = 'ASC';
         break;
       default:
-        // default_sorting أو null
         sortCol = null;
         sortType = null;
     }
@@ -373,11 +384,10 @@ class ProductService extends BaseService {
     return jsonEncode(map);
   }
 
-  /// البحث العام (Dashboard Search) — يرجّع List<Product>
+  // ===== Search and Listing Methods =====
   Future<Map<String, dynamic>> searchDashboardProducts({
     Map<String, dynamic>? filter,
-    String?
-    order, // 'default_sorting' | 'price_asc' | 'price_desc' | 'date_desc' | 'date_asc'
+    String? order,
     int page = 1,
     int limit = 12,
   }) async {
@@ -386,7 +396,6 @@ class ProductService extends BaseService {
       ..._sanitizeFilter(filter),
       'available': true,
       ..._sortParams(order == 'default_sorting' ? null : order),
-      // لو السيرفر ما يقبلش sortCol/sortType هيُتجاهلوا ببساطة
     };
 
     final cacheKey = _listCacheKey(
@@ -398,54 +407,52 @@ class ProductService extends BaseService {
     final cached = _cacheGet(_listCache, cacheKey);
     if (cached != null) return cached;
 
-    // de-duplicate in-flight
-    if (_inflight.containsKey(cacheKey)) {
-      final res = await _inflight[cacheKey] as Map<String, dynamic>;
-      return res;
+    // Request deduplication
+    if (_inflightRequests.containsKey(cacheKey)) {
+      return _inflightRequests[cacheKey]!.future;
     }
 
-    Future<Map<String, dynamic>> _exec() async {
-      try {
-        _log('SEARCH', 'POST $endpoint\n${_prettyJson(body)}');
-        final raw = await post(endpoint, body);
+    final completer = Completer<Map<String, dynamic>>();
+    _inflightRequests[cacheKey] = completer;
 
-        final data = (raw['data'] ?? {}) as Map<String, dynamic>;
-        final items = List<Map<String, dynamic>>.from(
-          data['items'] ?? const [],
-        );
-        final meta = Map<String, dynamic>.from(data['meta'] ?? {});
+    try {
+      _log('SEARCH', 'POST $endpoint\n${_prettyJson(body)}');
+      final raw = await post(endpoint, body);
 
-        final List<Product> products =
-            items
-                .map((e) => Product.fromJson(_mapBackendItemToProductJson(e)))
-                .toList();
+      final data = (raw['data'] ?? {}) as Map<String, dynamic>;
+      final items = List<Map<String, dynamic>>.from(data['items'] ?? const []);
+      final meta = Map<String, dynamic>.from(data['meta'] ?? {});
 
-        final int total = (meta['totalItems'] ?? products.length) as int;
-        final int perPage = (meta['itemsPerPage'] ?? limit) as int;
-        final int current = (meta['currentPage'] ?? page) as int;
-        final int lastPage =
-            (meta['totalPages'] ?? (total / perPage).ceil()) as int;
+      final List<Product> products =
+          items
+              .map((e) => Product.fromJson(_mapBackendItemToProductJson(e)))
+              .toList();
 
-        final result = {
-          'data': products,
-          'meta': {
-            'total': total,
-            'last_page': lastPage,
-            'current_page': current,
-            'per_page': perPage,
-          },
-          'links': {},
-        };
-        _cacheSet(_listCache, cacheKey, result, _listTtl);
-        return result;
-      } finally {
-        _inflight.remove(cacheKey);
-      }
+      final int total = (meta['totalItems'] ?? products.length) as int;
+      final int perPage = (meta['itemsPerPage'] ?? limit) as int;
+      final int current = (meta['currentPage'] ?? page) as int;
+      final int lastPage =
+          (meta['totalPages'] ?? (total / perPage).ceil()) as int;
+
+      final result = {
+        'data': products,
+        'meta': {
+          'total': total,
+          'last_page': lastPage,
+          'current_page': current,
+          'per_page': perPage,
+        },
+        'links': {},
+      };
+      _cacheSet(_listCache, cacheKey, result, _listTtl);
+      completer.complete(result);
+      return result;
+    } catch (e) {
+      completer.completeError(e);
+      rethrow;
+    } finally {
+      _inflightRequests.remove(cacheKey);
     }
-
-    final fut = _exec();
-    _inflight[cacheKey] = fut;
-    return fut;
   }
 
   Future<Map<String, dynamic>> getAllProducts({
@@ -456,7 +463,6 @@ class ProductService extends BaseService {
     return searchDashboardProducts(filter: filter, order: order, page: page);
   }
 
-  /// فلترة محلية لما الـ API ما يدعمش كل الفلاتر (لون/حجر/سعر) — يرجّع List<Product>
   Future<Map<String, dynamic>> searchDashboardProductsClientFiltered({
     required int page,
     required int perPage,
@@ -465,10 +471,9 @@ class ProductService extends BaseService {
     int? stoneId,
     double? minPrice,
     double? maxPrice,
-    String? sortCol, // 'price' | 'createdAt'
-    String? sortType, // 'ASC' | 'DESC'
+    String? sortCol,
+    String? sortType,
   }) async {
-    // هات خام مرّة واحدة فقط
     const endpoint = '${ApiPaths.productsSearch}?limit=200&page=1';
     final body = <String, dynamic>{
       ..._sanitizeFilter(safeFilter),
@@ -501,10 +506,10 @@ class ProductService extends BaseService {
         if (id is num) return id.toInt() == colorId;
         return int.tryParse('$id') == colorId;
       }
-      return true; // لو مش راجعة قيمة، ما نستبعدوش
+      return true;
     }
 
-    bool _byStone(Map<String, dynamic> m) {
+    bool byStone(Map<String, dynamic> m) {
       if (stoneId == null) return true;
       final st = m['stones'];
       if (st is List) {
@@ -517,10 +522,10 @@ class ProductService extends BaseService {
         }
         return false;
       }
-      return true; // لو مفيش stones نعدّيه
+      return true;
     }
 
-    bool _byPrice(Map<String, dynamic> m) {
+    bool byPrice(Map<String, dynamic> m) {
       final p = _toDouble(m['price']);
       if (minPrice != null && p < minPrice) return false;
       if (maxPrice != null && p > maxPrice) return false;
@@ -528,19 +533,19 @@ class ProductService extends BaseService {
     }
 
     List<Map<String, dynamic>> filtered =
-        items.where((m) => _byColor(m) && _byStone(m) && _byPrice(m)).toList();
+        items.where((m) => _byColor(m) && byStone(m) && byPrice(m)).toList();
 
-    // sorting محلي
-    int _cmpNum(num a, num b) => a.compareTo(b);
-    int _cmpDate(DateTime a, DateTime b) => a.compareTo(b);
+    // Local sorting
+    int cmpNum(num a, num b) => a.compareTo(b);
+    int cmpDate(DateTime a, DateTime b) => a.compareTo(b);
 
-    int _priceCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
+    int priceCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
       final pa = _toDouble(a['price']);
       final pb = _toDouble(b['price']);
-      return _cmpNum(pa, pb);
+      return cmpNum(pa, pb);
     }
 
-    int _dateCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
+    int dateCmp(Map<String, dynamic> a, Map<String, dynamic> b) {
       DateTime parse(dynamic v) {
         try {
           return DateTime.parse(v?.toString() ?? '').toUtc();
@@ -549,15 +554,15 @@ class ProductService extends BaseService {
         }
       }
 
-      return _cmpDate(parse(a['createdAt']), parse(b['createdAt']));
+      return cmpDate(parse(a['createdAt']), parse(b['createdAt']));
     }
 
     if (sortCol != null && sortType != null) {
       final asc = sortType.toUpperCase() == 'ASC';
       if (sortCol == 'price') {
-        filtered.sort((a, b) => asc ? _priceCmp(a, b) : _priceCmp(b, a));
+        filtered.sort((a, b) => asc ? priceCmp(a, b) : priceCmp(b, a));
       } else if (sortCol == 'createdAt') {
-        filtered.sort((a, b) => asc ? _dateCmp(a, b) : _dateCmp(b, a));
+        filtered.sort((a, b) => asc ? dateCmp(a, b) : dateCmp(b, a));
       }
     }
 
@@ -583,7 +588,6 @@ class ProductService extends BaseService {
     };
   }
 
-  /// المنتجات حسب slug تصنيف — يرجّع List<Product>
   Future<Map<String, dynamic>> getProductsByCategorySlug({
     required String slug,
     String? parentSlug,
@@ -594,10 +598,10 @@ class ProductService extends BaseService {
     int? stoneId,
     double? minPrice,
     double? maxPrice,
-    String? sortCol, // price / createdAt
-    String? sortType, // ASC / DESC
+    String? sortCol,
+    String? sortType,
   }) async {
-    Future<Map<String, dynamic>> _hit({required bool withSort}) async {
+    Future<Map<String, dynamic>> hit({required bool withSort}) async {
       final qs = StringBuffer(
         '/api/categores/getData?limit=$limit&page=$page&slug=${Uri.encodeComponent(slug)}',
       );
@@ -661,15 +665,14 @@ class ProductService extends BaseService {
       return result;
     }
 
-    // بفرست سورت، لو فشل جرّب من غير سورت
     try {
-      return await _hit(withSort: true);
+      return await hit(withSort: true);
     } catch (_) {
-      return _hit(withSort: false);
+      return hit(withSort: false);
     }
   }
 
-  // -------------------- Product Detail --------------------
+  // ===== Product Detail Methods =====
   Future<Map<String, dynamic>> getProductDetail(String slugOrId) async {
     final int? id = int.tryParse(slugOrId);
     if (id == null) {
@@ -679,36 +682,53 @@ class ProductService extends BaseService {
     final cached = _cacheGet(_detailCache, id);
     if (cached != null) return cached;
 
-    final endpoint = ApiPaths.productById(id);
-    _log('DETAIL', 'GET $endpoint');
-    final raw = await get(endpoint);
-
-    final Map<String, dynamic> item;
-    if (raw is Map && raw['data'] is Map<String, dynamic>) {
-      item = Map<String, dynamic>.from(raw['data']);
-    } else if (raw is Map) {
-      item = Map<String, dynamic>.from(raw);
-    } else {
-      throw Exception('Unexpected product detail response');
+    // Request deduplication
+    final requestKey = 'detail_$id';
+    if (_inflightRequests.containsKey(requestKey)) {
+      return _inflightRequests[requestKey]!.future;
     }
 
-    final mapped = _mapBackendItemToProductJson(item);
-    final categories =
-        (item['categories'] ?? item['categores']) as List? ?? const [];
+    final completer = Completer<Map<String, dynamic>>();
+    _inflightRequests[requestKey] = completer;
 
-    final result = {
-      'data': {
-        ...mapped,
-        // احتياطي للوصف المختصر
-        'short_description': item['descriptionEn'] ?? item['description'] ?? '',
-        'categories': categories,
-      },
-      'attribute_sets': [],
-      'selected_attributes': [],
-    };
+    try {
+      final endpoint = ApiPaths.productById(id);
+      _log('DETAIL', 'GET $endpoint');
+      final raw = await get(endpoint);
 
-    _cacheSet(_detailCache, id, result, _detailTtl);
-    return result;
+      final Map<String, dynamic> item;
+      if (raw is Map && raw['data'] is Map<String, dynamic>) {
+        item = Map<String, dynamic>.from(raw['data']);
+      } else if (raw is Map) {
+        item = Map<String, dynamic>.from(raw);
+      } else {
+        throw Exception('Unexpected product detail response');
+      }
+
+      final mapped = _mapBackendItemToProductJson(item);
+      final categories =
+          (item['categories'] ?? item['categores']) as List? ?? const [];
+
+      final result = {
+        'data': {
+          ...mapped,
+          'short_description':
+              item['descriptionEn'] ?? item['description'] ?? '',
+          'categories': categories,
+        },
+        'attribute_sets': [],
+        'selected_attributes': [],
+      };
+
+      _cacheSet(_detailCache, id, result, _detailTtl);
+      completer.complete(result);
+      return result;
+    } catch (e) {
+      completer.completeError(e);
+      rethrow;
+    } finally {
+      _inflightRequests.remove(requestKey);
+    }
   }
 
   Future<Map<String, dynamic>> getProductDetailById(String id) async {
@@ -769,7 +789,7 @@ class ProductService extends BaseService {
     return result;
   }
 
-  // -------------------- Variations/Related --------------------
+  // ===== Variation Methods =====
   Future<int?> getProductVariationId(
     int productId,
     List<int> attributes,
@@ -817,7 +837,7 @@ class ProductService extends BaseService {
     }
   }
 
-  // -------------------- Reviews --------------------
+  // ===== Reviews Methods =====
   Future<Map<String, num>?> getRatingForProductCached(int id) async {
     final cached = _cacheGet(_ratingCache, id);
     if (cached != null) return cached;
@@ -871,11 +891,28 @@ class ProductService extends BaseService {
         }
       }
 
-      // Normalize minimally (نكتفي بالإرجاع الخام لتعظيم الأداء)
-      return {
+      final result = {
         'reviews': reviewsList.whereType<Map<String, dynamic>>().toList(),
         'has_reviewed': reviewsList.isNotEmpty,
       };
+
+      // Cache the rating separately for quick access
+      if (reviewsList.isNotEmpty) {
+        double total = 0;
+        for (final r in reviewsList) {
+          if (r is Map<String, dynamic>) {
+            final v = r['rating'] ?? r['star'] ?? 0;
+            total += (v is num) ? v.toDouble() : (double.tryParse('$v') ?? 0.0);
+          }
+        }
+        final avg = total / reviewsList.length;
+        _cacheSet(_ratingCache, productId, {
+          'avg': avg,
+          'count': reviewsList.length,
+        }, _ratingsTtl);
+      }
+
+      return result;
     } catch (e) {
       debugPrint('Error fetching reviews: $e');
       return {'reviews': [], 'has_reviewed': false};
@@ -917,7 +954,7 @@ class ProductService extends BaseService {
         'images': [],
       };
 
-      // حدّث الكاش اختياريًا
+      // Update cache
       upsertRatingInCache(productId, rating.toDouble(), 1);
 
       return {
@@ -952,7 +989,7 @@ class ProductService extends BaseService {
     }
   }
 
-  // -------------------- Filters/Category meta --------------------
+  // ===== Filters and Meta Data Methods =====
   Future<Map<String, dynamic>> getFilters(int? categoryId) async {
     String endpoint = '/api/v1/ecommerce/filters';
     if (categoryId != null) endpoint += '?category=$categoryId';
@@ -994,7 +1031,7 @@ class ProductService extends BaseService {
         .toList();
   }
 
-  // -------------------- Top Rated --------------------
+  // ===== Top Rated Products (Optimized for UI) =====
   Future<List<Map<String, dynamic>>> getTopRatedProducts({
     required int idOrCategory,
   }) async {
@@ -1009,6 +1046,7 @@ class ProductService extends BaseService {
         return [];
       }
       return items
+          .take(5) // ← ADD THIS LINE
           .whereType<Map<String, dynamic>>()
           .map(_mapBackendItemToProductJson)
           .toList();
@@ -1017,11 +1055,49 @@ class ProductService extends BaseService {
       return [];
     }
   }
+
+  // ===== Memory Management =====
+  void cleanup() {
+    // Clean up expired entries
+    _listCache.removeWhere((key, value) => value.isExpired);
+    _detailCache.removeWhere((key, value) => value.isExpired);
+    _ratingCache.removeWhere((key, value) => value.isExpired);
+
+    // LRU cleanup if cache is too large
+    if (_listCache.length > _maxCacheSize) {
+      final entries =
+          _listCache.entries.toList()
+            ..sort((a, b) => a.value.expiry.compareTo(b.value.expiry));
+      for (int i = 0; i < entries.length - _maxCacheSize; i++) {
+        _listCache.remove(entries[i].key);
+      }
+    }
+
+    if (_detailCache.length > _maxCacheSize) {
+      final entries =
+          _detailCache.entries.toList()
+            ..sort((a, b) => a.value.expiry.compareTo(b.value.expiry));
+      for (int i = 0; i < entries.length - _maxCacheSize; i++) {
+        _detailCache.remove(entries[i].key);
+      }
+    }
+
+    if (_ratingCache.length > _maxCacheSize) {
+      final entries =
+          _ratingCache.entries.toList()
+            ..sort((a, b) => a.value.expiry.compareTo(b.value.expiry));
+      for (int i = 0; i < entries.length - _maxCacheSize; i++) {
+        _ratingCache.remove(entries[i].key);
+      }
+    }
+  }
 }
 
 class _CacheEntry<T> {
   final T data;
   final DateTime expiry;
+
   _CacheEntry(this.data, this.expiry);
+
   bool get isExpired => DateTime.now().isAfter(expiry);
 }

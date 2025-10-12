@@ -612,59 +612,73 @@ class _CategoryScreenState extends State<CategoryScreen> {
                                           MainAxisAlignment.center,
                                       children: [
                                         if (category.imageWithSizes != null)
-                                          ClipRRect(
-                                            borderRadius: BorderRadius.circular(
-                                              8,
-                                            ),
-                                            child: AppNetworkImage(
-                                              category.imageWithSizes!.small,
-                                              width: 80,
-                                              height: 80,
-                                              fit: BoxFit.cover,
-                                              errorBuilder:
-                                                  (_, __, ___) => Container(
-                                                    width: 80,
-                                                    height: 80,
-                                                    decoration: BoxDecoration(
-                                                      color:
-                                                          AppColors.getSkeletonColor(
-                                                            context,
-                                                          ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            8,
-                                                          ),
-                                                    ),
-                                                    child: Icon(
-                                                      Icons.category,
-                                                      size: 32,
-                                                      color:
-                                                          AppColors.getSecondaryTextColor(
-                                                            context,
-                                                          ),
-                                                    ),
-                                                  ),
-                                            ),
+                                          LayoutBuilder(
+                                            builder: (context, constraints) {
+                                              final double size =
+                                                  constraints.maxWidth * 0.6;
+                                              return ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                child: AppNetworkImage(
+                                                  category
+                                                      .imageWithSizes!
+                                                      .small,
+                                                  width: size,
+                                                  height: size,
+                                                  fit: BoxFit.cover,
+                                                  errorBuilder:
+                                                      (_, __, ___) => Container(
+                                                        width: size,
+                                                        height: size,
+                                                        decoration: BoxDecoration(
+                                                          color:
+                                                              AppColors.getSkeletonColor(
+                                                                context,
+                                                              ),
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                8,
+                                                              ),
+                                                        ),
+                                                        child: Icon(
+                                                          Icons.category,
+                                                          size: size * 0.4,
+                                                          color:
+                                                              AppColors.getSecondaryTextColor(
+                                                                context,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                ),
+                                              );
+                                            },
                                           )
                                         else
-                                          Container(
-                                            width: 80,
-                                            height: 80,
-                                            decoration: BoxDecoration(
-                                              color: AppColors.getSkeletonColor(
-                                                context,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Icon(
-                                              Icons.category,
-                                              size: 32,
-                                              color:
-                                                  AppColors.getSecondaryTextColor(
-                                                    context,
-                                                  ),
-                                            ),
+                                          LayoutBuilder(
+                                            builder: (context, constraints) {
+                                              final double size =
+                                                  constraints.maxWidth * 0.6;
+                                              return Container(
+                                                width: size,
+                                                height: size,
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      AppColors.getSkeletonColor(
+                                                        context,
+                                                      ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                ),
+                                                child: Icon(
+                                                  Icons.category,
+                                                  size: size * 0.4,
+                                                  color:
+                                                      AppColors.getSecondaryTextColor(
+                                                        context,
+                                                      ),
+                                                ),
+                                              );
+                                            },
                                           ),
                                         const SizedBox(height: 8),
                                         Padding(

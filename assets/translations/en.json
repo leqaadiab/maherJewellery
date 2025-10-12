@@ -119,7 +119,8 @@
   "home": {
     "error_loading": "Error loading home",
     "featured_categories": "Featured Categories",
-    "featured_brands": "Featured Brands"
+    "featured_brands": "Featured Brands",
+    "all_categories": "All Categories"
   },
   "nav": {
     "home": "Home",
@@ -701,5 +702,8 @@
     "try_adjusting_your_filters" : "Try adjusting your filters or search terms",
     "something_went_wrong_while_loading_products" : "Something went wrong while loading products",
     "colors" : "Colors",
-    "stones" : "Stones"
+    "stones" : "Stones",
+    "no_review_yet" : "No reviews yet",
+    "geidea_subtitle" : "Secure payment with Geidea - Accept Visa, Mastercard, and Mada cards",
+    "geidea_title" : "Pay Now (Geidea)"
 }
